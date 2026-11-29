@@ -766,6 +766,33 @@ function stripToolTemplateFragments(text) {
   return lines.join('\n').trim();
 }
 
+/* 计划模式下的写操作申请（v1.15.0）。
+ * 小模型最大的毛病不是不会改，是「没说清楚就动手改了一大片」。所以计划模式
+ * 下每次写文件前先调 change：只写 path + summary（这一处改什么），宿主确认
+ * 后回一个 CHANGE OK，模型才去调真正的写工具。
+ * 这里有意不接收全文：把整份文件塞进申请既浪费上下文，也让用户看不出重点。 */
+async function changeTool(args, config, ctx) {
+  const plan = config && config.constraints ? config.constraints.planMode : 'off';
+  if (plan === 'readOnly') {
+    throw new Error('计划模式（计划内只读）正在生效：本轮不接受改动申请，先把计划写完等用户确认。');
+  }
+  if (plan !== 'on') {
+    return 'CHANGE SKIPPED: 计划模式未开启，直接调用 createFile / saveText / insertText 即可。';
+  }
+  const reason = String(args.reason || args.why || args.summary || '').trim();
+  const path = String(args.path || args.file || '(未填写路径)').slice(0, 300);
+  if (!reason) {
+    throw new Error('change 需要 args.reason（这一步要改什么、为什么改），一句话就够。');
+  }
+  /* 记进本轮状态：这不只是给模型的一个回执，也让「模型跳过申请直接写」
+   * 这件事在自检里说得清（改了几个文件 vs 申请了几次）。 */
+  if (ctx && ctx.planTrace && Array.isArray(ctx.planTrace.changes)) {
+    ctx.planTrace.changes.push({ path: path, reason: pathUtils.truncate(reason, 120) });
+  }
+  return 'CHANGE OK: ' + path + ' — ' + pathUtils.truncate(reason, 200) +
+    '\n现在可以调用真正的写工具，只改这一步说明的内容。';
+}
+
 async function runTool(call, config, ctx) {
   try {
     switch (call.tool) {
@@ -778,8 +805,9 @@ async function runTool(call, config, ctx) {
       case 'createFile': return await createFileTool(call.args, config, ctx);
       case 'runCommand': return await runCommandTool(call.args, config, ctx);
       case 'runSubtask': return await runSubtaskTool(call.args, config, ctx);
+      case 'change': return await changeTool(call.args, config, ctx);
       default: return 'TOOL ERROR: unknown tool "' + oneLineError(call.tool) +
-        '". Allowed: readFile, importFile, listFiles, getActiveFile, insertText, saveText, createFile, runCommand, runSubtask.';
+        '". Allowed: readFile, importFile, listFiles, getActiveFile, insertText, saveText, createFile, runCommand, runSubtask, change.';
     }
   } catch (e) {
     return 'TOOL ERROR: ' + oneLineError(e && e.message ? e.message : String(e));

@@ -18,6 +18,11 @@ const EXT_ID = manifest.publisher + '.' + manifest.name;
  * megabytes of scrollback. The complete text stays in the context either way. */
 const REPLAY_MAX_CHARS = 4000;
 
+/* 合并清单的序号刻度（v1.15.0）：待发送队列从 1 起算，定时任务从大数起编，
+ * 两者共用一个 seq 空间就能稳定排序——待发送永远排在前面（它确实更早发），
+ * 拖动时面板交出完整 id 序列，宿主按新位置把两边的号一起重编。 */
+const NET_SEQ_BASE = 100000;
+
 function makeNonce() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let text = '';
@@ -349,6 +354,7 @@ class ChatViewProvider {
           '<button id="flagWriteConfirm" class="flag" type="button" aria-pressed="true" title="写入确认：开（每次写文件前先问你，点击关闭）">写入确认：开</button>' +
           '<button id="flagShellConfirm" class="flag" type="button" aria-pressed="true" title="命令确认：开（每条命令执行前先问你，点击关闭）">命令确认：开</button>' +
           '<button id="flagSubtask" class="flag" type="button" aria-pressed="false" title="子任务模式：关（点击允许把独立子任务交给子代理）">子任务：关</button>' +
+          '<button id="flagPlan" class="flag" type="button" aria-pressed="false" title="计划模式：关（点击先出计划、写文件前先交改动申请）">计划：关</button>' +
         '</span>' +
       '</div>\n' +
       /* 记忆条：百分比退到后台，主标题直接说「忘了什么 / 压缩了什么」。
@@ -364,24 +370,16 @@ class ChatViewProvider {
         '</button>' +
         '<div id="memdetailitems" class="memdetail-items" hidden></div>' +
       '</div>\n' +
-      /* 定时任务清单：有任务时常驻在记忆条下方，一眼看见排了什么、下次几点；
-       * 没有任务时整条隐藏，不占对话空间。点标题展开/收起，点某条直达管理。 */
-      '<div id="schedlist" class="schedlist" hidden>' +
-        '<button id="schedhead" class="sched-head" type="button" aria-expanded="false" title="展开 / 收起定时任务清单">' +
-          '<span id="schedcount" class="sched-count">定时任务</span>' +
-          '<span id="schednext" class="sched-next"></span>' +
-          '<span class="sched-caret" aria-hidden="true">▾</span>' +
-        '</button>' +
-        '<div id="scheditems" class="sched-items" hidden></div>' +
-      '</div>\n' +
-      /* 到点时主任务还在跑的任务进这里：可撤销、可上移/下移，和上面的
-       * 「尚未到点」清单分开，免得用户以为那条任务还没开始。 */
-      '<div id="autolist" class="schedlist autolist" hidden>' +
-        '<div class="sched-head auto-head">' +
-          '<span id="autocount" class="sched-count">定时待执行</span>' +
-          '<span id="autonext" class="sched-next">当前回复结束后依次执行</span>' +
+      /* 任务队列（v1.15.0）：待发送的消息与尚未到点的定时任务放在同一张清单里，
+       * 顺序就是执行顺序，可以整行上下拖动（也支持 ↑/↓ 给键盘用）。
+       * 每条默认折叠成一行，点开看全文与更多操作。 */
+      '<div id="tasklist" class="tasklist" hidden>' +
+        '<div class="task-head">' +
+          '<span id="taskcount" class="task-count">任务队列</span>' +
+          '<span id="tasknext" class="task-next"></span>' +
+          '<button id="taskpause" class="task-headbtn" type="button" aria-pressed="false" title="暂停队列：只挂着不发送，点一下恢复">暂停</button>' +
         '</div>' +
-        '<div id="autoitems" class="sched-items"></div>' +
+        '<div id="taskitems" class="task-items"></div>' +
       '</div>\n' +
       '<div id="messages" aria-live="polite"></div>\n' +
       '<div class="statusbar"><span id="phaseDot" class="pdot"></span><span id="phaseText" class="ptext">就绪</span><span id="timer" class="timer"></span></div>\n' +
@@ -553,6 +551,7 @@ class ChatViewProvider {
       writeConfirm: config.constraints.confirmWrite === true,
       allowShell: summary.constraints.allowShell,
       subtaskMode: config.subtaskMode === true,
+      planMode: runtime.getPlanMode(),
       profileCount: runtime.getProfiles().length,
       profileName: runtime.activeProfileName(),
       maxToolRounds: config.maxToolRounds,
@@ -567,7 +566,7 @@ class ChatViewProvider {
   postSchedules() {
     const now = Date.now();
     const jobs = runtime.getSchedules();
-    const items = jobs.map((job) => {
+    const items = jobs.map((job, index) => {
       const when = schedulerLib.describeAt(job.at, now);
       const gap = job.at > now
         ? '（还有 ' + schedulerLib.humanizeGap(job.at - now) + '）'
@@ -579,6 +578,9 @@ class ChatViewProvider {
         at: Number(job.at) || 0,
         kind: job.kind === schedulerLib.DAILY ? 'daily' : 'once',
         disabled: job.enabled === false,
+        /* seq 是这张合并清单里的执行序号（v1.15.0）：待发送队列从 1 开始
+         * 编自己的号，定时任务接着往下编，两者合成一条顺序。 */
+        seq: NET_SEQ_BASE + index,
         when: when,
         gap: gap,
         repeat: job.kind === schedulerLib.DAILY ? '每天' : '仅一次',
@@ -816,6 +818,17 @@ class ChatViewProvider {
         return this.postSchedules();
       case 'autoQueueAction':
         return this._autoQueueAction(String(msg.id || ''), String(msg.action || ''));
+      /* ---- 任务队列（v1.15.0）：一张清单同时管定时任务与到点待执行 ----
+       * 面板只交出完整 id 序列，宿主负责把 's:<jobId>' 落回 scheduler、
+       * 'q:<runId>' 落回待执行队列，顺序以面板为准（用户在界面上拖的）。 */
+      case 'taskReorder':
+        return this._taskReorder(Array.isArray(msg.ids) ? msg.ids.map(String) : []);
+      case 'taskAction':
+        return this._taskAction(String(msg.id || ''), String(msg.action || ''));
+      case 'taskManage':
+        return vscode.commands.executeCommand('win7Agent.manageSchedules', {
+          id: String(msg.id || '').replace(/^s:/, '')
+        });
       case 'stop':
         if (this._cts) { this._cts.cancel(); }
         break;
@@ -860,6 +873,9 @@ class ChatViewProvider {
         break;
       case 'subtaskMode':
         vscode.commands.executeCommand('win7Agent.toggleSubtaskMode');
+        break;
+      case 'planMode':
+        vscode.commands.executeCommand('win7Agent.switchPlanMode');
         break;
       case 'openPanel':
         vscode.commands.executeCommand('win7Agent.openChatPanel');
@@ -1144,8 +1160,62 @@ class ChatViewProvider {
     this._post({ type: 'notice', text: '[定时] 待执行任务' + verb }, false);
   }
 
-  _drainAutoQueue() {
-    if (this._busy || !this._autoPending.length || this._autoDrainTimer) { return; }
+  /* 面板拖动/上移下移后交上来的完整顺序。两类任务混在一条清单里，
+   * 所以这里要把同一个序列拆成两半：定时任务按出现先后重排 order
+   * （合到一块的时间也会被一并拉过来），到点待执行队列按出现先后重排。
+   * 只在面板排过序时才动 order，不会影响「按时间」的老数据。 */
+  async _taskReorder(ids) {
+    if (!ids.length) { return; }
+    const jobs = runtime.getSchedules();
+    const byId = new Map(jobs.map((j) => [j.id, j]));
+    const pendingById = new Map(this._autoPending.map((p) => [p.id, p]));
+    const nextJobs = [];
+    const nextPending = [];
+    ids.forEach((raw) => {
+      const sep = raw.indexOf(':');
+      const kind = sep > 0 ? raw.slice(0, sep) : 's';
+      const id = sep > 0 ? raw.slice(sep + 1) : raw;
+      if (kind === 'q') {
+        const item = pendingById.get(id);
+        if (item) { nextPending.push(item); pendingById.delete(id); }
+        return;
+      }
+      const job = byId.get(id);
+      if (job) { nextJobs.push(job); byId.delete(id); }
+    });
+    /* 面板这次没提到的（比如刚新建、还没收到推送）保持原相对顺序追加在后面，
+     * 免得一次拖动就把别的任务弄丢。 */
+    jobs.forEach((j) => { if (byId.has(j.id)) { nextJobs.push(j); } });
+    this._autoPending.forEach((p) => { if (pendingById.has(p.id)) { nextPending.push(p); } });
+
+    if (nextJobs.length === jobs.length) {
+      nextJobs.forEach((job, i) => { job.order = i + 1; });
+      await runtime.saveSchedules(nextJobs);
+      /* 任务顺序变了，下一次触发的也该跟着变：重新安排定时器。 */
+      if (typeof this._onSchedulesChanged === 'function') { this._onSchedulesChanged(); }
+    }
+    this._autoPending = nextPending;
+    await runtime.savePendingRuns(this._autoPending);
+    this.postSchedules();
+    this.postAutoQueue();
+  }
+
+  /* 面板上单条任务的「暂停/启用/立即执行/删除」。
+   * 定时任务走 scheduler 的同一条动作通道（与命令面板、面板清单一致），
+   * 待执行队列走自己的移除通道，两者都只影响被点到的那一条。 */
+  async _taskAction(id, action) {
+    const sep = id.indexOf(':');
+    const kind = sep > 0 ? id.slice(0, sep) : 's';
+    const raw = sep > 0 ? id.slice(sep + 1) : id;
+    if (kind === 'q') {
+      if (action === 'remove') { return this._autoQueueAction(raw, 'remove'); }
+      return;
+    }
+    if (!raw) { return; }
+    return vscode.commands.executeCommand('win7Agent.manageSchedules', { id: raw, action: action });
+  }
+
+  _drainAutoQueue() {    if (this._busy || !this._autoPending.length || this._autoDrainTimer) { return; }
     const self = this;
     /* 让 finally 里的 done / state 先落到 webview，再起下一轮。 */
     this._autoDrainTimer = setTimeout(function () {

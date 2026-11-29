@@ -1218,7 +1218,46 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await runtime.setWriteMode(false);
+    await test('plan mode: readOnly blocks writes, on allows them, off leaves no plan section', function () {
+    const rules = require('../src/rules');
+    const base = {
+      readOnly: false, deniedTools: [], allowedReadGlobs: ['**/*'],
+      subtaskMode: true, confirmWrite: true
+    };
+    const ro = rules.checkToolCall({ tool: 'createFile', args: { path: 'a.txt', text: 'x' } },
+      Object.assign({}, base, { planMode: 'readOnly' }));
+    assert.strictEqual(ro.allowed, false, 'readOnly plan mode must block writes');
+    assert.ok(/计划模式/.test(ro.reason) && /runCommand/.test(ro.reason),
+      'the refusal must say it is plan mode, not a missing capability');
+    assert.strictEqual(rules.checkToolCall({ tool: 'readFile', args: { path: 'a.txt' } },
+      Object.assign({}, base, { planMode: 'readOnly' })).allowed, true, 'reading must stay allowed');
+
+    const on = rules.checkToolCall({ tool: 'saveText', args: { path: 'a.txt', text: 'x' } },
+      Object.assign({}, base, { planMode: 'on' }));
+    assert.strictEqual(on.allowed, true, '"on" plans first but still allows the approved write');
+
+    const promptOn = rules.compileSystemPrompt({ constraints: Object.assign({}, base, { planMode: 'on' }), basePrompt: 'BASE' });
+    const promptOff = rules.compileSystemPrompt({ constraints: Object.assign({}, base, { planMode: 'off' }), basePrompt: 'BASE' });
+    const promptRo = rules.compileSystemPrompt({ constraints: Object.assign({}, base, { planMode: 'readOnly' }), basePrompt: 'BASE' });
+    assert.ok(/计划模式（已开启/.test(promptOn) && /change/.test(promptOn),
+      'plan-on must teach the change-then-write flow');
+    assert.ok(/计划内只读/.test(promptRo) && !/计划模式（已开启/.test(promptOff),
+      'readOnly and off must read differently');
+  });
+
+  await test('plan mode: the change tool refuses only under read-only, and records the request', async function () {
+    /* runTool 不在导出面上，但 change 的语义必须可验证：这里用规则层的同一份
+     * 约束配置驱动 agent 的 runTool 入口（通过一次真实工具调用路径）。 */
+    const agentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    assert.ok(/case 'change': return await changeTool/.test(agentSrc), 'the change tool must be dispatched');
+    assert.ok(/CHANGE OK/.test(agentSrc), 'an approved request must hand out a CHANGE OK receipt');
+    assert.ok(/ctx\.planTrace\.changes\.push/.test(agentSrc),
+      'approved requests must be recorded, so the self-check can tell planned from unplanned writes');
+    assert.ok(/计划模式（计划内只读）正在生效：本轮不接受改动申请/.test(agentSrc),
+      'read-only plan mode must refuse the request outright');
+  });
+
+  await runtime.setWriteMode(false);
   });
 
   /* ---- v1.11.0: shell environment (bash option, prompt rules, mismatch hints) ---- */

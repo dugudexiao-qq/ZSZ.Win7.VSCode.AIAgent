@@ -156,6 +156,9 @@ function activate(context) {
     });
 
   provider = new ChatViewProvider(context.extensionUri);
+  /* 面板上拖动/上下移动定时任务后，执行顺序变了：重新安排那个唯一的计时器，
+   * 否则下一次唤醒仍按旧顺序算（armSchedules 必须由 extension 持有）。 */
+  provider._onSchedulesChanged = function () { armSchedules(); };
   function refresh() { return provider.postState(); }
 
   /* ---- 上下文预算：改设置时提醒一次 ----
@@ -666,6 +669,35 @@ function activate(context) {
         const msg = e && e.message ? e.message : String(e);
         runtime.log('failed to toggle subtask mode: ' + msg);
         vscode.window.showErrorMessage(APP + ': 切换子任务模式失败（' + msg + '）。');
+      }
+    })
+  );
+
+  /* ---- 计划模式（v1.15.0）：关 / 先计划 / 计划内只读 ----
+   * 三态而不是布尔：只读计划是「这一轮只调研、不改文件」，比单纯「先计划」
+   * 更硬；用 QuickPick 一次说清，比连点两下滑稽也少踩错。 */
+  context.subscriptions.push(
+    vscode.commands.registerCommand('win7Agent.switchPlanMode', async function () {
+      const current = runtime.getPlanMode();
+      const picked = await vscode.window.showQuickPick([
+        { label: '$(circle-slash) 关闭', description: current === 'off' ? '当前' : '', mode: 'off',
+          detail: '和以前一样，直接执行。' },
+        { label: '$(list-ordered) 开启 · 先计划再动手', description: current === 'on' ? '当前' : '', mode: 'on',
+          detail: '先写清楚要改哪些文件、改成什么；每次写文件前先提交改动申请，批准后执行。' },
+        { label: '$(lock) 开启 · 计划内只读', description: current === 'readOnly' ? '当前' : '', mode: 'readOnly',
+          detail: '这一轮只调研并给出计划，不写任何文件、不跑修改类命令。' }
+      ], {
+        placeHolder: '计划模式：当前' + (current === 'off' ? '关闭' : current === 'on' ? '开启（先计划再动手）' : '开启（计划内只读）'),
+        title: APP + '：计划模式'
+      });
+      if (!picked) { return; }
+      try {
+        const mode = await runtime.setPlanMode(picked.mode);
+        await refresh();
+        vscode.window.showInformationMessage(APP + '：计划模式已' +
+          (mode === 'off' ? '关闭' : mode === 'on' ? '开启（先计划再动手）' : '开启（计划内只读）'));
+      } catch (e) {
+        vscode.window.showErrorMessage(APP + '：切换计划模式失败（' + (e && e.message ? e.message : String(e)) + '）。');
       }
     })
   );

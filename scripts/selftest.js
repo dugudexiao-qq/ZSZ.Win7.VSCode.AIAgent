@@ -880,21 +880,26 @@ try {
     const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
     const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
     const js = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
-    assert.ok(/\.schedlist\s*\{/.test(css) && /\.sched-head\s*\{/.test(css) && /\.sched-row\s*\{/.test(css),
-      'the strip needs header + row styles');
-    assert.ok(/\.sched-row\.disabled/.test(css), 'a paused task must have its own muted style');
-    assert.ok(html.indexOf('id="schedlist"') !== -1 && html.indexOf('id="scheditems"') !== -1,
-      'the panel HTML must carry the strip containers');
+    assert.ok(/\.tasklist\s*\{/.test(css) && /\.task-head\s*\{/.test(css) && /\.task-row\s*\{/.test(css),
+      'the task queue needs header + row styles');
+    assert.ok(/\.task-row\.disabled/.test(css), 'a paused task must have its own muted style');
+    assert.ok(/\.task-row\.drop-into/.test(css), 'dragging needs a visible drop target');
+    assert.ok(/\.task-headbtn\.on/.test(css), 'the paused queue switch needs its own state style');
+    /* v1.15.0：定时任务与待发送合并成同一张「任务队列」，容器换成 tasklist。 */
+    assert.ok(html.indexOf('id="tasklist"') !== -1 && html.indexOf('id="taskitems"') !== -1,
+      'the panel HTML must carry the task queue containers');
+    assert.ok(html.indexOf('id="taskpause"') !== -1, 'the queue needs its own pause switch');
     /* 上一版按用户要求去掉了闹钟图标；这里不许把 U+23F0 / U+25F7 之类的字形塞回来。 */
-    const strip = html.slice(html.indexOf('id="schedlist"'), html.indexOf('id="schedlist"') + 600);
+    const strip = html.slice(html.indexOf('id="tasklist"'), html.indexOf('id="tasklist"') + 700);
     assert.ok(!/[\u23F0\u25F7\u26F5]/.test(strip), 'no clock glyph: Win7 Segoe UI Symbol may not have it');
-    assert.ok(/case 'schedules'/.test(js) && /type: 'scheduleManage'/.test(js),
-      'the webview must render the list and send the clicked id back to the host');
+    assert.ok(/case 'schedules'/.test(js) && /type: 'taskManage'/.test(js) && /type: 'taskReorder'/.test(js),
+      'the webview must render the list, let the user reorder it, and open a task');
+    assert.ok(/draggable/.test(js), 'rows must be draggable for reordering');
   });
 
   /* ---- manifest ---- */
 
-  check('manifest: versioned, no built-in endpoint/model, 25 commands, all activation events', function () {
+  check('manifest: versioned, no built-in endpoint/model, 26 commands, all activation events', function () {
     assert.strictEqual(manifest.displayName, 'ZSZ.Win7.VSCode.AIAgent');
     assert.ok(/^\d+\.\d+\.\d+$/.test(manifest.version), 'manifest needs a semver version');
     assert.strictEqual(manifest.publisher, 'dugudexiao');
@@ -932,7 +937,7 @@ try {
     assert.strictEqual(props['win7Agent.constraints.deniedTools'].default.indexOf('runCommand'), -1, 'runCommand must not be blacklisted by default');
     const factoryRules = props['win7Agent.defaultRules'].default.join('\n');
     assert.ok(!/不修改任何文件|默认只做解释和建议/.test(factoryRules), 'factory rules must NOT forbid writing files');
-    assert.strictEqual(manifest.contributes.commands.length, 25);
+    assert.strictEqual(manifest.contributes.commands.length, 26);
     const ids = manifest.contributes.commands.map(function (c) { return c.command; });
     assert.ok(ids.indexOf('win7Agent.switchProfile') !== -1, 'model-profile switcher command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleShellConfirm') !== -1, 'shell-confirmation toggle command must exist');
