@@ -1429,6 +1429,23 @@ async function main() {
     assert.strictEqual(sched.nextOrder(reloaded), 3, 'a new job must append after the manual order');
   });
 
+  await test('scheduler: a new job appended before any manual reorder lands at the tail', function () {
+    const sched = require('../src/scheduler');
+    const now = Date.now();
+    /* 还没手动排过序：order 仍是 at 毫秒。新任务的顺序号必须大于队尾，
+     * 否则它会被插到「时间更晚的那条」前面（v1.14.1 修复）。 */
+    const jobs = sched.normalizeJobs([
+      { id: 'a', text: '早', kind: 'once', at: now + 600e3 },
+      { id: 'b', text: '晚', kind: 'once', at: now + 7200e3 }
+    ], now);
+    const added = jobs.concat([sched.normalizeJob({
+      id: 'c', text: '新加的', kind: 'once', at: now + 60e3, order: sched.nextOrder(jobs)
+    }, now)]);
+    const sorted = sched.normalizeJobs(JSON.parse(JSON.stringify(added)), now);
+    assert.deepStrictEqual(sorted.map(function (j) { return j.id; }), ['a', 'b', 'c'],
+      'a new job must be appended to the end, not sorted in by its fire time');
+  });
+
   await runtime.setWriteMode(false);
   editor = null;
   fs.rmSync(root, { recursive: true, force: true });
