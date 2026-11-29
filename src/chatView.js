@@ -574,10 +574,14 @@ class ChatViewProvider {
         : '（已到期）';
       return {
         id: job.id,
+        /* at 原样带给面板：倒计时由前端按本地时钟每秒重算，不能只靠这一份
+         * 推送时的快照，否则面板开着不动，数字就一直停在推的那一刻。 */
+        at: Number(job.at) || 0,
+        kind: job.kind === schedulerLib.DAILY ? 'daily' : 'once',
+        disabled: job.enabled === false,
         when: when,
         gap: gap,
         repeat: job.kind === schedulerLib.DAILY ? '每天' : '仅一次',
-        disabled: job.enabled === false,
         short: schedulerLib.shortText(job.text, 48),
         text: String(job.text || '').replace(/\s+/g, ' ').trim(),
         full: schedulerLib.describe(job, now)

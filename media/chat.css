@@ -387,6 +387,12 @@ button.author:hover { background: transparent; text-decoration: underline; opaci
   font-family: var(--vscode-editor-font-family, monospace);
   color: var(--c-accent);
 }
+/* 倒计时每秒重写：等宽字形 + 固定最小宽度，数字变化时不会把后面的「· 每天」
+ * 推来推去（否则整行每秒抖一下，很难看）。 */
+.sched-row-gap {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .sched-row-text {
   overflow: hidden;
   text-overflow: ellipsis;

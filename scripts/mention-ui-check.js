@@ -905,6 +905,72 @@ checkAsync('one successful turn resets the streak, so a later timeout still cont
   assert.strictEqual(queuePaused(), false);
 });
 
+
+/* ---- v1.14.2 倒计时自己走秒（不再靠宿主推送快照） ----
+ * 用可拨动的假时钟模拟「面板开着、时间一秒秒过去」，不必真的等半小时。
+ * 注意：用例里一旦推了非空清单，秒表就会挂着；结束时必须推空清单把它停掉，
+ * 否则 1 秒后那次 tick 会拿着真实时间重算，污染后面的用例。 */
+
+function countdownRow() { return els.scheditems.children[0].children[0].textContent; }
+
+checkAsync('the countdown ticks on its own while the panel stays open', async function () {
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = function () { return now; };
+  const at = now + 60 * 1000;
+  hostMessage({ type: 'schedules', items: [
+    { id: 't1', at: at, when: '今天 02:00', gap: '（还有 1 分钟）', repeat: '每天',
+      disabled: false, short: '检查链接', text: '检查链接', full: 'x' }
+  ] });
+  try {
+    assert.ok(/还有 1 分钟/.test(countdownRow()),
+      'precondition: the pushed gap must be shown: ' + countdownRow());
+    /* 什么都不点，只让时间往前走——就是「面板开着没人动」的样子。 */
+    now += 30 * 1000;
+    await tick(1100);
+    assert.ok(/还有 3[01] 秒/.test(countdownRow()),
+      'the row countdown must follow the clock by itself: ' + countdownRow());
+    assert.ok(/还有 3[01] 秒/.test(els.schednext.textContent),
+      'the collapsed header countdown must tick too: ' + els.schednext.textContent);
+  } finally {
+    hostMessage({ type: 'schedules', items: [] });
+    Date.now = realNow;
+  }
+});
+
+checkAsync('a due task asks the host to re-check instead of sitting at 已到期', async function () {
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = function () { return now; };
+  const at = now + 3000;
+  hostMessage({ type: 'schedules', items: [
+    { id: 't2', at: at, when: '今天 02:00', gap: '（还有 3 秒）', repeat: '仅一次',
+      disabled: false, short: '马上到点', text: '马上到点', full: 'x' }
+  ] });
+  try {
+    posted.length = 0;
+    now = at + 1000;
+    await tick(1100);
+    assert.ok(/已到期/.test(countdownRow()), 'a due task must say so: ' + countdownRow());
+    const asked = posted.filter(function (m) { return m.type === 'scheduleRefresh'; });
+    assert.strictEqual(asked.length, 1,
+      'a due task must ask the host to re-check exactly once, not once per second');
+  } finally {
+    hostMessage({ type: 'schedules', items: [] });
+    Date.now = realNow;
+  }
+});
+
+check('a paused task keeps its countdown but marks itself cut off', function () {
+  hostMessage({ type: 'schedules', items: [
+    { id: 'p1', at: Date.now() + 3600e3, when: '明天 02:00', gap: '（还有 1 小时）',
+      repeat: '每天', disabled: true, short: '暂停的', text: '暂停的', full: 'x' }
+  ] });
+  assert.ok(/已暂停/.test(els.scheditems.children[0].children[0].children[0].textContent),
+    'the paused marker must live with the time, not only in the row title');
+  hostMessage({ type: 'schedules', items: [] });
+});
+
 (async function () {
   let failure = null;
   for (const sc of scenarios) {
@@ -921,6 +987,10 @@ checkAsync('one successful turn resets the streak, so a later timeout still cont
   }
   /* 收掉计时器（busy 的 setInterval 会把进程挂住，失败时尤其明显）。 */
   hostMessage({ type: 'busy', value: false, elapsedMs: 100 });
+  hostMessage({ type: 'schedules', items: [] });
   await tick(20);
   if (!failure) { console.log('\nMention UI check passed: ' + pass + ' scenarios.'); }
+  /* 计时器是 webview 里注册的，用例全过也可能还挂着（busy 计时、定时清单
+   * 倒计时）。这里显式退出，否则脚本跑完还停在进程里，CI 会一直等。 */
+  process.exit(failure ? 1 : 0);
 })();

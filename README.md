@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.14.1-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
+[![Version](https://img.shields.io/badge/version-1.14.2-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -47,9 +47,9 @@
 
 每个版本都有对应的 Release（发行版），附件即离线安装包：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.14.1** 的附件 `zsz-win7-vscode-aiagent-1.14.1.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.14.1](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.14.1/zsz-win7-vscode-aiagent-1.14.1.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.14.1.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.14.2** 的附件 `zsz-win7-vscode-aiagent-1.14.2.vsix`（约 200 KB）
+   （直链：[Releases/download/v1.14.2](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.14.2/zsz-win7-vscode-aiagent-1.14.2.vsix)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.14.2.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -168,6 +168,7 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.14.2**：**定时倒计时自己走秒**。以前面板上的「还有 7 小时 7 分」是宿主推送那一刻的快照，面板开着不动就一直停在那个数；现在每秒按本地时钟重算，折叠条和展开行都跟着走（只改文字不重建 DOM，不会打断正在按的方向键）。到点后若还没被执行（页面在后台被节流），会主动向宿主确认一次，不会愣在「已到期」。
 - **v1.14.1**：**新增定时任务会排到队尾**。此前没手动排过序时任务的顺序号还是「触发时间毫秒」，与重排后 1、2、3 的小刻度混用，按最大值取到的顺序号会把新任务插到某条已有任务前面。现在按队尾 +1 追加。
 - **v1.14.0**：**Save 按钮改为保存完整对话**。以前只写最后一条回答，问题和前面的来回全丢；现在按当前会话导出全部消息（你 / AI / 历史摘要，定时任务带触发时间），`.md` 按角色分段、`.csv` 每条一行两列、`.txt` 方括号标注角色，正在生成中的回复也会附上并注明「生成中」。面板关着或重开 VS Code 都能导出，因为读的是持久化的会话历史。
 - **v1.13.9**：修好两处体验问题。**Stop 按钮**在点下 Send 的瞬间就可用，不必等模型真正开始请求（此前读 Key、建连接那段空窗期 Stop 是灰的，点了发送却取消不了）；结束/出错会自动恢复。**经验记忆解除 12 条上限**：不同经验全部保留，仅按总字符预算（12000 字符，约 60+ 条）裁剪最旧的，避免把刚学到的总结丢掉，同时不让提示词无限膨胀。菜单不再显示「x/12」。
