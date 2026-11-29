@@ -131,14 +131,24 @@ function reorderJobs(list, id, delta, now) {
   return jobs;
 }
 
-/** 下一个任务的顺序号：新任务追加到队尾，不插到用户已经调好的顺序里。 */
+/**
+ * 下一个任务的顺序号：新任务追加到队尾，不插到用户已经调好的顺序里。
+ *
+ * 返回队尾 + 1，而不是 max(order) + 1：一个任务都没排过时 order 还是 at
+ * 毫秒（见 normalizeJob），与重排后 1、2、3 的小刻度混在一起，按 max 取会
+ * 拿到「排在最后的那个时间戳 + 1」，新任务被塞到某个已有任务前面。
+ * 传进来的是已排序列表时，队尾就是 max(order)，两种刻度都安全。
+ */
 function nextOrder(list) {
+  const arr = Array.isArray(list) ? list : [];
   let max = 0;
-  (Array.isArray(list) ? list : []).forEach(function (job) {
+  arr.forEach(function (job) {
     const n = Number(job && job.order);
     if (Number.isFinite(n) && n > max) { max = n; }
   });
-  return max + 1;
+  const tail = arr.length ? arr[arr.length - 1] : null;
+  const last = Number(tail && tail.order);
+  return Math.max(max, Number.isFinite(last) ? last : 0) + 1;
 }
 
 /* 每天任务跑完之后把 at 推到下一次；一次性任务返回 0（调用方负责删掉）。 */
