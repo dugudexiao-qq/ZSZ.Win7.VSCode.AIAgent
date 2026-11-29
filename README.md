@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.14.2-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
+[![Version](https://img.shields.io/badge/version-1.15.0-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -47,9 +47,9 @@
 
 每个版本都有对应的 Release（发行版），附件即离线安装包：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.14.2** 的附件 `zsz-win7-vscode-aiagent-1.14.2.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.14.2](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.14.2/zsz-win7-vscode-aiagent-1.14.2.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.14.2.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.0** 的附件 `zsz-win7-vscode-aiagent-1.15.0.vsix`（约 200 KB）
+   （直链：[Releases/download/v1.15.0](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.0/zsz-win7-vscode-aiagent-1.15.0.vsix)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.0.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -91,7 +91,9 @@
 4. 选重复方式：**每天这个时间**（夜里跑批的常规用法）或**只跑这一次**
 5. 到点后 Agent 自己发起一整轮，对话里那条消息带 `定时 02:00` 角标，一眼能看出不是自己打的字
 
-管理：面板顶端（记忆条下方）会常驻一条**定时任务清单**，折叠成一行显示「定时任务 N · 最近一条的下次执行时间」，点开逐条看时间、倒计时、每天/仅一次、暂停状态。每行右侧有 **↑ / ↓ / ✕**，分别是上移、下移、撤销；点整行则打开「立即执行 / 暂停 / 上移 / 下移 / 撤销」菜单。调整后的顺序会保存下来，不会被按时间重排回去。新建/撤销/暂停/排序/到点后清单自动刷新，没有任务时整条隐藏。
+管理：面板顶端（记忆条下方）常驻一张**任务队列**（v1.15.0 起把定时任务和待发送的消息合在一起），头部显示「任务队列 · 待发送 N · 定时 M」与下一条要执行的内容，右侧是**暂停/继续队列**开关。每条默认折叠成一行：类型徽标、时间与倒计时、摘要、操作按钮；点行体或「展开」才显示全文与更多操作（立即执行 / 复制到输入框 / 上移下移 / 设置 / ✕ 撤销）。**整行按住即可上下拖动**调整顺序，落点有冷色竖线提示；顺序会保存下来，不会被按时间重排回去。
+
+**暂停**只作用于待发送的消息（正在回复时你顺手打的字），定时任务照旧按点触发——它们有各自的时间语义，一起停住会让人莫名其妙错过时间点。
 
 到点时如果 Agent 还在回复上一条，这条任务**不会丢**：它进入清单下方的**定时待执行**区，当前一轮结束后按顺序接着跑。待执行区同样有 ↑ / ↓ / ✕，可以在任务开跑前撤销或改顺序；重开 VS Code 也不会丢掉已经排进来的任务。
 
@@ -102,6 +104,16 @@
 - **VS Code 必须开着**。定时器活在扩展宿主进程里，关掉 VS Code 到点不会执行。错过的任务直接跳过（一次性任务失效；每天任务排到第二天），不会在你中午开机时补跑凌晨两点的批。
 - **无人值守：确认弹窗不弹，改按推荐执行**。夜里没人点弹窗，老做法是等 `confirmTimeoutMs`（默认 120 秒）超时后当拒绝，整条任务白跑。现在定时任务那一轮里，写入确认、命令确认、工具审批三个弹窗都按推荐选项（= 弹窗上的主按钮）自动通过，并在对话里留一条 `[无人值守] 定时任务未弹窗询问，已按推荐自动确认：…`，事后能看清 AI 替你点了什么。想恢复逐次确认：设置里关掉 `win7Agent.scheduledUnattended`。注意这**不会**绕过只读模式——`constraints.readOnly` 仍然拦住所有写入。
 - **任务最多 20 条**，随窗口生命周期存活；存在 globalState 里，重载/重启不丢。
+
+## 计划模式（先计划，再动手）
+
+菜单里「计划：关 / 计划：开 / 计划：只读」三态（或用命令面板的 *切换计划模式*）：
+
+- **关**（默认）：和以前一样，直接执行。
+- **开**：模型先把要做的事列成计划（改哪些文件、改成什么、怎么验证），然后**每次写文件前先调 `change`** 交一份「这一步改什么」的申请，拿到 `CHANGE OK` 才真正执行；被拒绝时不重试、不绕过，直接跳过这一项并说明。
+- **只读**：这一轮只调研并给出计划，完全不写文件、不跑修改类命令（`createFile` / `saveText` / `insertText` / `runSubtask` 一律拦截）。
+
+申请记录会进本轮自检，所以「计划了几处、实际改了几处」能对上。这个模式对小模型尤其有用：先把意图说出来，比让它一口气改一片再回头找问题便宜得多。
 
 ## 版本更新提醒
 
@@ -146,6 +158,7 @@ feed 的内容很宽松，认这三种形态之一即可：
 | `maxHistoryMessages` / `maxContextChars` | 100 / 8000 | 历史条数 / 上下文字符预算；改这两项时会按当前模型给一次推荐值（可选一键套用） |
 | `maxToolRounds` / `timeoutMs` | 20 / 1000000 | 工具轮数 / 请求超时 |
 | `subtaskMode` / `taskCheck` | false / true | 子任务模式 / 完成自检 |
+| `planMode` | off | 计划模式：off 直接执行 / on 先计划再动手（写前交改动申请）/ readOnly 计划内只读 |
 | `stream` / `confirmTimeoutMs` | false / 120000 | 打字机显示（本地回放）/ 确认弹窗超时 |
 | `scheduledUnattended` | true | 定时任务无人值守：确认弹窗改按推荐自动执行 |
 | `sessions` / `autoLearn` | - / true | 会话保留配置 / 自动经验学习 |
@@ -168,6 +181,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.0**：**任务队列合并 + 队列暂停 + 计划模式**。
+  - **一张清单管两类任务**：待发送的消息和定时任务不再分成两块，合在同一条队列里，顺序就是执行顺序。整行按住就能拖动（也可以展开后用 ↑/↓ 微调），落点有冷色竖线提示；新加的任务永远进队尾。
+  - **每条默认折叠成一行**：一行里是「类型徽标 + 时间/倒计时 + 摘要 + 操作」，点开才显示全文与更多操作。展开状态刷新不会丢，也不会因为每秒刷新倒计时而被收起。
+  - **队列暂停**：清单头部的「暂停」只挂住待发送的消息，定时任务照旧按点触发。以前某一轮报错会把队列标成已暂停、成功后又会自动放行——现在把「用户亲手点的暂停」和「报错自动挂起」分开：前者一轮成功也不会被悄悄解除。
+  - **计划模式**（菜单「计划：关/开/只读」或命令面板）：开启后先写计划再动手，每次写文件前先调 `change` 交一份「这一步改什么」的申请，回 `CHANGE OK` 才执行；「只读」档下这一轮完全不写文件、不跑修改类命令，只出计划。申请记录会进自检，能看出改了几个文件、申请了几次。
 - **v1.14.2**：**定时倒计时自己走秒**。以前面板上的「还有 7 小时 7 分」是宿主推送那一刻的快照，面板开着不动就一直停在那个数；现在每秒按本地时钟重算，折叠条和展开行都跟着走（只改文字不重建 DOM，不会打断正在按的方向键）。到点后若还没被执行（页面在后台被节流），会主动向宿主确认一次，不会愣在「已到期」。
 - **v1.14.1**：**新增定时任务会排到队尾**。此前没手动排过序时任务的顺序号还是「触发时间毫秒」，与重排后 1、2、3 的小刻度混用，按最大值取到的顺序号会把新任务插到某条已有任务前面。现在按队尾 +1 追加。
 - **v1.14.0**：**Save 按钮改为保存完整对话**。以前只写最后一条回答，问题和前面的来回全丢；现在按当前会话导出全部消息（你 / AI / 历史摘要，定时任务带触发时间），`.md` 按角色分段、`.csv` 每条一行两列、`.txt` 方括号标注角色，正在生成中的回复也会附上并注明「生成中」。面板关着或重开 VS Code 都能导出，因为读的是持久化的会话历史。

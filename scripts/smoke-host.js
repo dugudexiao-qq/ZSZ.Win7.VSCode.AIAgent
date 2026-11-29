@@ -373,7 +373,7 @@ async function main() {
   const ext = require('../extension');
   await ext.activate(context);
 
-  assert.strictEqual(Object.keys(commands).length, 25, 'all 25 commands must be registered');
+  assert.strictEqual(Object.keys(commands).length, 26, 'all 26 commands must be registered');
   assert.ok(commands['win7Agent.checkUpdate'], 'the update-check command must be registered');
   assert.ok(registeredProvider, 'webview provider must be registered');
   assert.ok(commands['win7Agent.toggleWriteMode'], 'write-mode toggle must be registered');
@@ -559,8 +559,9 @@ async function main() {
    * 藏进菜单或放在滚动区里都看不见。 */
   assert.ok(/id="membar"[\s\S]*id="memfill"[\s\S]*id="messages"/.test(view.webview.html),
     'the memory bar must sit between the header and the transcript');
-  assert.ok(/id="schedlist"[\s\S]*id="schedhead"[\s\S]*id="scheditems"[\s\S]*id="messages"/.test(view.webview.html),
-    'the scheduled-task strip must sit above the transcript, not inside the composer');
+  /* v1.15.0：定时任务与待发送合成一张任务队列，仍在对话区上方、不在输入框里。 */
+  assert.ok(/id="tasklist"[\s\S]*id="taskitems"[\s\S]*id="messages"/.test(view.webview.html),
+    'the task queue must sit above the transcript, not inside the composer');
   assert.ok(rowHtml.indexOf('id="keybtn"') === -1, 'Set key must not sit among the composer buttons any more');
   assert.ok(rowHtml.indexOf('id="newchat"') === -1,
     'the separate new-chat button must be gone (new chat lives at the top of the session list)');
@@ -766,8 +767,8 @@ async function main() {
   console.log('  PASS  pending confirmations are signalled in amber (accent done / red error intact)');
 
   assert.ok(/function enqueue\(/.test(chatJs) && /function pumpQueue\(/.test(chatJs) &&
-    /function renderQueue\(/.test(chatJs) && /queueRejected/.test(chatJs),
-    'input must be queued while busy, with editable/reorderable entries');
+    /function renderTasks\(/.test(chatJs) && /queueRejected/.test(chatJs),
+    'input must be queued while busy, with editable/reorderable entries (v1.15.0: both live in the task queue)');
   // v1.7.9：粘贴兜底与拖拽引用必须在 webview 和宿主两侧同时存在
   assert.ok(/addEventListener\('paste'/.test(chatJs) && /insertTextAtCaret/.test(chatJs) &&
     /addEventListener\('drop'/.test(chatJs) && /type: 'dropFiles'/.test(chatJs),
@@ -1735,12 +1736,37 @@ async function main() {
   await commands['win7Agent.manageSchedules']({ id: 'job-b', action: 'delete' });
   assert.deepStrictEqual(runtime.getSchedules().map(function (j) { return j.id; }), ['job-a'],
     'delete must remove exactly the chosen job');
-  assert.ok(chatJs.indexOf("type: 'scheduleAction'") !== -1 &&
-    chatJs.indexOf("type: 'autoQueueAction'") !== -1 &&
-    chatJs.indexOf('renderAutoQueue') !== -1 &&
-    chatCss.indexOf('.sched-act') !== -1,
-    'the panel needs inline undo/reorder controls for both schedule lists');
+  /* v1.15.0：两类任务合成一张清单，撤销/拖动/展开都在任务队列里完成。 */
+  assert.ok(chatJs.indexOf("type: 'taskAction'") !== -1 &&
+    chatJs.indexOf("type: 'taskReorder'") !== -1 &&
+    chatJs.indexOf('renderTasks') !== -1 &&
+    chatCss.indexOf('.task-act') !== -1,
+    'the panel needs inline undo/reorder controls for the merged task queue');
   console.log('  PASS  scheduled tasks can be undone and reordered from the panel');
+
+  /* ---- v1.15.0 任务队列：拖动一次就落地 ---- */
+  await runtime.saveSchedules([
+    { id: 'x1', text: '第一条', kind: 'once', at: Date.now() + 3600e3 },
+    { id: 'x2', text: '第二条', kind: 'once', at: Date.now() + 7200e3 }
+  ]);
+  await viewMessageHandler({ type: 'taskReorder', ids: ['s:x2', 's:x1'] });
+  assert.strictEqual(runtime.getSchedules()[0].id, 'x2',
+    'a drag on the panel must persist the new execution order');
+  await viewMessageHandler({ type: 'taskReorder', ids: ['s:x1', 's:x2'] });
+  assert.strictEqual(runtime.getSchedules()[0].id, 'x1', 'reordering back must also stick');
+
+  /* 单条动作走同一条通道：暂停只影响被点的那条。 */
+  executedCommands.length = 0;
+  await viewMessageHandler({ type: 'taskAction', id: 's:x1', action: 'toggle' });
+  const toggleCmd = executedCommands.filter(function (c) { return c[0] === 'win7Agent.manageSchedules'; })[0];
+  assert.ok(toggleCmd && toggleCmd[1].id === 'x1' && toggleCmd[1].action === 'toggle',
+    'pausing one task from the queue must target exactly that task');
+  executedCommands.length = 0;
+  await viewMessageHandler({ type: 'taskManage', id: 's:x2' });
+  const manageById = executedCommands.filter(function (c) { return c[0] === 'win7Agent.manageSchedules'; })[0];
+  assert.ok(manageById && manageById[1].id === 'x2', 'the s: prefix must be stripped before the host sees the id');
+  await runtime.saveSchedules([]);
+  console.log('  PASS  the task queue persists drag order and per-task actions');
 
   /* 任务本身落 globalState：扩展重载后按 at 重新排，不会丢。 */
   await runtime.saveSchedules([{ text: '每天夜里跑一次', kind: 'daily', time: '02:00', at: Date.now() + 3600e3 }]);

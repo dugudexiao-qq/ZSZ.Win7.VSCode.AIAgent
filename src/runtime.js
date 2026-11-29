@@ -90,6 +90,10 @@ function getConfig() {
   const shellWhitelist = cfgValue(c, 'constraints.allowedShellCommands');
 
   const subtaskMode = cfgValue(c, 'subtaskMode') !== false;
+  /* 计划模式：off / on / readOnly（v1.15.0）。取值可能来自旧版布尔值，
+   * 统一归一成这三种。 */
+  const rawPlan = cfgValue(c, 'planMode');
+  const planMode = rawPlan === 'on' ? 'on' : (rawPlan === 'readOnly' ? 'readOnly' : 'off');
   const constraints = Object.assign(normalizeConstraints({
     readOnly: cfgValue(c, 'constraints.readOnly'),
     deniedTools: Array.isArray(denied) ? denied : [],
@@ -112,6 +116,7 @@ function getConfig() {
     maxHistoryMessages: Number(cfgValue(c, 'maxHistoryMessages') || 100),
     maxContextChars: Number(cfgValue(c, 'maxContextChars') || 0),
     subtaskMode: subtaskMode,
+    planMode: planMode,
     maxSubtasksPerRun: Number(cfgValue(c, 'maxSubtasksPerRun') || 6),
     timeoutMs: Number(cfgValue(c, 'timeoutMs') || 1000000),
     confirmTimeoutMs: Number(cfgValue(c, 'confirmTimeoutMs') || 120000),
@@ -648,6 +653,19 @@ function isSubtaskMode() {
   return getConfig().subtaskMode === true;
 }
 
+/* 计划模式三态：off 直接执行 / on 先计划再动手 / readOnly 计划内只读。 */
+function getPlanMode() {
+  const mode = getConfig().planMode;
+  return mode === 'on' || mode === 'readOnly' ? mode : 'off';
+}
+
+async function setPlanMode(mode) {
+  const next = mode === 'on' ? 'on' : (mode === 'readOnly' ? 'readOnly' : 'off');
+  const cfg = vscode.workspace.getConfiguration('win7Agent');
+  await cfg.update('planMode', next, settingTarget(cfg, 'planMode'));
+  return getPlanMode();
+}
+
 async function setSubtaskMode(enabled) {
   const cfg = vscode.workspace.getConfiguration('win7Agent');
   await cfg.update('subtaskMode', enabled === true, settingTarget(cfg, 'subtaskMode'));
@@ -696,6 +714,8 @@ module.exports = {
   setWriteConfirm,
   isSubtaskMode,
   setSubtaskMode,
+  getPlanMode,
+  setPlanMode,
   getProfiles,
   saveProfiles,
   addProfile,

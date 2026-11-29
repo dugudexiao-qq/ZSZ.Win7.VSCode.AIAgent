@@ -32,15 +32,6 @@
   var lessonsBtn = document.getElementById('lessons');
   var profilesBtn = document.getElementById('profiles');
   var schedBtn = document.getElementById('schedbtn');
-  var schedList = document.getElementById('schedlist');
-  var schedHead = document.getElementById('schedhead');
-  var schedCount = document.getElementById('schedcount');
-  var schedNext = document.getElementById('schednext');
-  var schedItems = document.getElementById('scheditems');
-  var autoList = document.getElementById('autolist');
-  var autoCount = document.getElementById('autocount');
-  var autoNext = document.getElementById('autonext');
-  var autoItems = document.getElementById('autoitems');
   var attachEl = document.getElementById('attachments');
   /* 标题旁的 4 个运行开关（写入模式 / 写入确认 / 命令确认 / 子任务）。
    * 常看常切，所以常驻图标 + 悬停说明，状态变化只改图标与 class。 */
@@ -48,11 +39,11 @@
   var flagWriteConfirm = document.getElementById('flagWriteConfirm');
   var flagShellConfirm = document.getElementById('flagShellConfirm');
   var flagSubtask = document.getElementById('flagSubtask');
+  var flagPlan = document.getElementById('flagPlan');
   var sessionBtn = document.getElementById('sessionBtn');
   var sessionMenu = document.getElementById('sessionMenu');
   var sessionItems = [];
   var panelBtn = document.getElementById('panelbtn');
-  var queueEl = document.getElementById('queue');
   var menuToggle = document.getElementById('menuToggle');
   var menuEl = document.getElementById('menu');
 
@@ -75,6 +66,10 @@
    * this queue lets the human keep typing while a reply is still streaming. */
   var queue = [];
   var queuePaused = false;
+  /* 用户亲手点的暂停（v1.15.0）：与「因为报错自动挂起」区分开。以前一轮成功
+   * 会自动解除暂停，那是对的——错误不是队列的错；但用户明确说「先别发」时
+   * 也一并放行，等于把开关关掉，排队的消息照样自己跑了出去。 */
+  var userPaused = false;
   var queueSeq = 0;
   /* 这一轮失败的类别（宿主随 error 事件带来）。超时属于环境问题：模型服务
    * 慢、GGUF 刚加载、内网抖动，和队列里下一条任务无关，所以接着发；
@@ -402,16 +397,29 @@
     return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
   }
 
-  /* ---- 已排定的定时任务清单（v1.13.2）----
-   * 宿主线程把排了什么、下次几点跑格式化好发过来；这里只负责摆出来。
-   * 折叠状态留在前端：用户收起后不该每次 state 刷新又弹开。
-   * v1.14.2：倒计时不再吃宿主推送时的快照，主线每秒按本地时钟重算，
-   * 面板开着 "还有 3 分" 就会真的走到 "还有 2 分"。 */
-  var schedExpanded = false;
-  var schedJobs = [];
-  var autoJobs = [];
-  var schedTickTimer = 0;
-  var schedTickAt = 0;
+  /* ---- 任务队列（v1.15.0）----
+   * 一张清单同时装两类任务：
+   *   once  —— 定时任务（宿主 scheduler 里的 job，到点由宿主触发）
+   *   queue —— 待发送（正在回复时你顺手打的话，这一轮结束后按序发出）
+   * 两者顺序合成一条执行顺序，可整行拖动，也可用 ↑/↓；每条默认折叠成一行，
+   * 点开看全文与更多操作。暂停开关只对「待发送」生效：定时任务有自己的
+   * 暂停（单条暂停）与到点语义，一起停会让用户莫名其妙错过时间点。 */
+  var taskEl = document.getElementById('tasklist');
+  var taskItemsEl = document.getElementById('taskitems');
+  var taskCountEl = document.getElementById('taskcount');
+  var taskNextEl = document.getElementById('tasknext');
+  var taskPauseBtn = document.getElementById('taskpause');
+  var schedJobs = [];       // 宿主的定时任务（最近一次推送）
+  var autoJobs = [];        // 到点但还在等当前轮结束的任务
+  var taskRows = [];        // 合并后的快照（渲染用）
+  var openTasks = {};       // id -> true，展开状态跨刷新保留
+  var taskTickTimer = 0;
+  var taskTickAt = 0;
+  var taskDragId = '';
+  var taskDragOverId = '';
+  /* 宿主回执的完整顺序（一次性）：拖动/上移下移后本地立即按新顺序画，
+   * 宿主把结果写回存储再回推，期间不能因为旧 seq 又弹回原样。 */
+  var taskOrderOverride = null;
 
   /* 与宿主 scheduler.humanizeGap 同一口径（天/小时/分钟/秒），这样每秒重算
    * 和推送时的文案不会一会儿一个样。 */
@@ -427,57 +435,79 @@
   }
 
   function gapText(at, now) {
-    if (!at) { return '（已到期）'; }
+    if (!at) { return ''; }
     return at > now ? '（还有 ' + humanizeGap(at - now) + '）' : '（已到期）';
   }
 
-  /* 面板开着、超过该时刻任务还没被宿主执行（页面在后台、定时器被节流），
-   * 就顺手向宿主确认一次，免得一直显示「已到期」却什么都不发生。 */
-  function schedDueRefresh(now) {
-    if (!schedJobs.length) { return; }
-    var due = schedJobs.some(function (j) { return j.at && !j.disabled && j.at <= now; });
-    if (!due) { return; }
-    if (now - schedTickAt < 5000) { return; }
-    schedTickAt = now;
-    vscode.postMessage({ type: 'scheduleRefresh' });
+  function clockLabel(ts) {
+    var d = new Date(Number(ts) || Date.now());
+    var h = d.getHours();
+    var m = d.getMinutes();
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
   }
 
-  /* 只改文字，不重建 DOM：整块重绘会打断用户正在按的方向键，也会让悬停的
-   * 那一行闪一下。 */
-  function repaintSchedules() {
-    if (!schedJobs.length) { return; }
-    var now = Date.now();
-    schedJobs.forEach(function (job) {
-      var gap = gapText(job.at, now);
-      if (gap === job.gap) { return; }
-      var grew = gap.length > job.gap.length;
-      job.gap = gap;
-      if (job.gapEl) { job.gapEl.textContent = gap; }
-      /* 「1 小时 → 59 分钟」变化时字宽可能变，把列宽顶到出现过的最大值，
-       * 免得每换一档把后面的文字左右推一下。 */
-      if (job.gapEl && grew) { job.gapEl.style.minWidth = gap.length + 'ch'; }
+  /* 把两路数据按执行顺序拼成一张清单。合并规则：
+   *   定时任务之间按宿主给的顺序（已经是用户调过的）；
+   *   待发送之间按队列顺序；
+   *   同类谁先？未到点的定时任务按时间先后插进待发送里也有先有后，但两者
+   *   之间没有天然先后——用「宿主 order / 队内位置」归一成一个序号后稳定排序，
+   *   于是拖动产生的新顺序能原样回去。 */
+  function buildTaskRows() {
+    if (!schedJobs) { schedJobs = []; }
+    if (!autoJobs) { autoJobs = []; }
+    var rows = [];
+    schedJobs.forEach(function (job, i) {
+      rows.push({
+        id: 's:' + job.id,
+        kind: 'once',
+        rawId: job.id,
+        seq: Number(job.seq) || (i + 1),
+        at: Number(job.at) || 0,
+        when: job.when || '',
+        gap: job.gap || gapText(job.at, Date.now()),
+        repeat: job.repeat || '',
+        disabled: job.disabled === true,
+        text: job.text || job.short || '',
+        short: job.short || job.text || ''
+      });
     });
-    renderSchedHead();
-    schedDueRefresh(now);
+    var pending = autoJobs.length > 0;
+    queue.forEach(function (item, i) {
+      rows.push({
+        id: 'q:' + item.id,
+        kind: 'queue',
+        rawId: item.id,
+        seq: Number(item.seq) || (i + 1),
+        at: 0,
+        when: pending ? '当前回复结束后发送' : '下一条',
+        gap: '',
+        repeat: '',
+        disabled: queuePaused,
+        text: item.text,
+        short: item.text,
+        queued: true
+      });
+    });
+    rows.sort(function (a, b) {
+      if (a.seq !== b.seq) { return a.seq - b.seq; }
+      return a.id < b.id ? -1 : 1;
+    });
+    return rows;
   }
 
-  function stopSchedTick() {
-    if (schedTickTimer) { clearInterval(schedTickTimer); schedTickTimer = 0; }
+  function taskRowById(id) {
+    for (var i = 0; i < taskRows.length; i++) {
+      if (taskRows[i].id === id) { return taskRows[i]; }
+    }
+    return null;
   }
 
-  function startSchedTick() {
-    if (!schedJobs.length) { stopSchedTick(); return; }
-    if (schedTickTimer) { return; }
-    schedTickTimer = setInterval(repaintSchedules, 1000);
-  }
-
-  /* 清单里的小按钮：与整行的「打开管理」分开，点击不冒泡到行。 */
-  function schedAction(label, title, handler) {
+  function smallBtn(label, title, cls, handler) {
     var btn = document.createElement('button');
-    btn.className = 'sched-act';
+    btn.className = 'task-act' + (cls ? ' ' + cls : '');
     btn.type = 'button';
     btn.textContent = label;
-    btn.title = title;
+    btn.title = title || '';
     btn.addEventListener('click', function (e) {
       e.stopPropagation();
       handler();
@@ -485,121 +515,388 @@
     return btn;
   }
 
-  function renderSchedules(items) {
-    schedJobs = Array.isArray(items) ? items.slice() : [];
-    if (!schedList) { return; }
-    if (!schedJobs.length) {
-      schedList.hidden = true;
-      schedJobs = [];
-      stopSchedTick();
+  function paintTaskCounts() {
+    var once = 0;
+    var queued = 0;
+    taskRows.forEach(function (r) { if (r.kind === 'once') { once += 1; } else { queued += 1; } });
+    var parts = [];
+    if (queued) { parts.push('待发送 ' + queued); }
+    if (once) { parts.push('定时 ' + once); }
+    taskCountEl.textContent = '任务队列' + (parts.length ? ' · ' + parts.join(' · ') : '');
+    taskCountEl.title = '待发送 ' + queued + ' 条，定时任务 ' + once + ' 条';
+
+    /* 折叠条上的「下一条」：取清单第一条还能跑的，让人一眼知道接下来是什么。 */
+    var next = null;
+    for (var i = 0; i < taskRows.length; i++) {
+      if (!taskRows[i].disabled) { next = taskRows[i]; break; }
+    }
+    taskNextEl.textContent = next
+      ? (next.kind === 'once' ? next.when + next.gap : '下一条：' + shortLine(next.text, 20))
+      : (queuePaused ? '已暂停' : '');
+    taskPauseBtn.textContent = queuePaused ? '继续队列' : '暂停';
+    taskPauseBtn.setAttribute('aria-pressed', queuePaused ? 'true' : 'false');
+    taskPauseBtn.className = 'task-headbtn' + (queuePaused ? ' on' : '');
+    taskPauseBtn.title = queuePaused
+      ? '队列已暂停：待发送的消息只挂着不发送，点一下继续'
+      : '暂停队列：待发送的消息挂在队列里不发送（定时任务不受影响）';
+    /* 没有待发送的消息时暂停按钮没有意义，直接禁用而不是留个空按钮。 */
+    taskPauseBtn.disabled = queued === 0 && !queuePaused;
+  }
+
+  function shortLine(text, n) {
+    var clean = String(text || '').replace(/\s+/g, ' ').trim();
+    var max = n || 24;
+    return clean.length > max ? clean.slice(0, max) + '…' : clean;
+  }
+
+  /* 一条任务：折叠态只有一行（图标 + 时间 + 摘要 + 拖动/展开/操作），
+   * 展开后加一行全文和更细的操作。 */
+  function buildTaskRow(row, index) {
+    var el = document.createElement('div');
+    var open = openTasks[row.id] === true;
+    var editing = null;
+    if (row.kind === 'queue') {
+      for (var q = 0; q < queue.length; q++) {
+        if ('q:' + queue[q].id === row.id && queue[q].editing) { editing = queue[q]; }
+      }
+    }
+    if (editing) {
+      /* 编辑态：不参与拖动（拖动会带走正在输入的焦点），单独一块。 */
+      el.className = 'task-row is-queued editing';
+      el.setAttribute('data-id', row.id);
+      el.setAttribute('data-kind', row.kind);
+      var ta = document.createElement('textarea');
+      ta.className = 'task-edit';
+      ta.rows = 3;
+      ta.value = editing.text;
+      el.appendChild(ta);
+      var editBar = document.createElement('div');
+      editBar.className = 'task-bodybar';
+      editBar.appendChild(smallBtn('保存', '保存修改', '', function () {
+        var v = ta.value.trim();
+        if (!v) {
+          for (var k = 0; k < queue.length; k++) {
+            if ('q:' + queue[k].id === row.id) { queue.splice(k, 1); break; }
+          }
+        } else {
+          editing.text = v;
+          editing.editing = false;
+        }
+        renderTasks();
+      }));
+      editBar.appendChild(smallBtn('取消', '放弃修改', '', function () {
+        editing.editing = false;
+        renderTasks();
+      }));
+      el.appendChild(editBar);
+      setTimeout(function () { ta.focus(); }, 0);
+      return el;
+    }
+    el.className = 'task-row ' + (row.kind === 'once' ? 'is-once' : 'is-queued') +
+      (row.disabled ? ' disabled' : '') + (open ? ' open' : '');
+    el.setAttribute('data-id', row.id);
+    el.setAttribute('data-kind', row.kind);
+    el.setAttribute('draggable', 'true');
+    el.setAttribute('role', 'listitem');
+
+    var head = document.createElement('div');
+    head.className = 'task-line';
+    head.setAttribute('tabindex', '0');
+    head.title = row.text || '';
+
+    var grip = document.createElement('span');
+    grip.className = 'task-grip';
+    grip.textContent = '⋮⋮';
+    grip.title = '按住拖动可以调整顺序';
+    head.appendChild(grip);
+
+    var badge = document.createElement('span');
+    badge.className = 'task-badge';
+    badge.textContent = row.kind === 'once' ? '定时' : '待发';
+    head.appendChild(badge);
+
+    var when = document.createElement('span');
+    when.className = 'task-when';
+    var whenText = document.createElement('span');
+    whenText.textContent = row.kind === 'once' ? row.when : row.when;
+    var gap = document.createElement('span');
+    gap.className = 'task-gap';
+    gap.textContent = row.gap;
+    when.appendChild(whenText);
+    when.appendChild(gap);
+    row._whenEl = whenText;
+    row._gapEl = gap;
+    head.appendChild(when);
+
+    if (row.repeat) {
+      var rep = document.createElement('span');
+      rep.className = 'task-repeat';
+      rep.textContent = row.repeat;
+      head.appendChild(rep);
+    }
+    if (row.disabled) {
+      var paused = document.createElement('span');
+      paused.className = 'task-paused';
+      paused.textContent = row.kind === 'queue' ? '队列暂停' : '已暂停';
+      head.appendChild(paused);
+    }
+
+    var summary = document.createElement('span');
+    summary.className = 'task-summary';
+    summary.textContent = row.kind === 'once' ? shortLine(row.text, 40) : shortLine(row.text, 44);
+    head.appendChild(summary);
+
+    var acts = document.createElement('div');
+    acts.className = 'task-acts';
+    acts.appendChild(smallBtn(open ? '收起' : '展开', open ? '收起全文' : '展开看全文', 'task-expand', function () {
+      if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
+      renderTasks();
+    }));
+    if (row.kind === 'once') {
+      acts.appendChild(smallBtn(row.disabled ? '启用' : '暂停',
+        row.disabled ? '恢复这条定时任务' : '暂停这条定时任务（到点不执行）',
+        'task-toggle', function () {
+          vscode.postMessage({ type: 'taskAction', id: row.id, action: 'toggle' });
+        }));
+      acts.appendChild(smallBtn('设置', '改时间 / 立即执行 / 删除这条定时任务', '', function () {
+        vscode.postMessage({ type: 'taskManage', id: row.id });
+      }));
+    } else {
+      acts.appendChild(smallBtn('编辑', '改这条待发送的内容', '', function () {
+        for (var q = 0; q < queue.length; q++) {
+          if ('q:' + queue[q].id === row.id) { queue[q].editing = true; break; }
+        }
+        renderTasks();
+      }));
+    }
+    acts.appendChild(smallBtn('✕', row.kind === 'once' ? '撤销这条定时任务' : '撤回这条待发送消息', 'ic',
+      function () { taskRemove(row); }));
+    head.appendChild(acts);
+
+    el.appendChild(head);
+
+    if (open) {
+      var body = document.createElement('div');
+      body.className = 'task-body';
+      var pre = document.createElement('div');
+      pre.className = 'task-fulltext';
+      pre.textContent = row.text || '（空）';
+      body.appendChild(pre);
+      var bar = document.createElement('div');
+      bar.className = 'task-bodybar';
+      row._bar = bar;
+      if (row.kind === 'once') {
+        bar.appendChild(smallBtn('↑', '上移（更早执行）', 'ic', function () {
+          taskMove(row.id, -1);
+        }));
+        bar.appendChild(smallBtn('↓', '下移（更晚执行）', 'ic', function () {
+          taskMove(row.id, 1);
+        }));
+        bar.appendChild(smallBtn('立即执行', '现在就跑这一条', '', function () {
+          vscode.postMessage({ type: 'taskAction', id: row.id, action: 'run' });
+        }));
+        bar.appendChild(smallBtn('复制到输入框', '把任务内容填进输入框再改一改', '', function () {
+          inputEl.value = row.text;
+          inputEl.focus();
+        }));
+      } else {
+        bar.appendChild(smallBtn('↑', '上移（更早发送）', 'ic', function () { taskMove(row.id, -1); }));
+        bar.appendChild(smallBtn('↓', '下移（更晚发送）', 'ic', function () { taskMove(row.id, 1); }));
+        bar.appendChild(smallBtn('复制到输入框', '把内容填进输入框再改一改', '', function () {
+          inputEl.value = row.text;
+          inputEl.focus();
+        }));
+        bar.appendChild(smallBtn('删改后重发', '取出这条并撤回', '', function () {
+          inputEl.value = row.text;
+          taskRemove(row);
+          inputEl.focus();
+        }));
+      }
+      body.appendChild(bar);
+      el.appendChild(body);
+    }
+
+    /* 点行体切换展开；键盘 Enter / 空格同样可用。拖动由鼠标按住整行完成。 */
+    head.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.task-act')) { return; }
+      if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
+      renderTasks();
+    });
+    head.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
+        renderTasks();
+      }
+    });
+    return el;
+  }
+
+  function taskRemove(row) {
+    if (row.kind === 'once') {
+      vscode.postMessage({ type: 'taskAction', id: row.id, action: 'delete' });
       return;
     }
-    schedList.hidden = false;
-    schedCount.textContent = '定时任务 ' + schedJobs.length;
-
-    schedItems.innerHTML = '';
-    schedJobs.forEach(function (job, index) {
-      var row = document.createElement('div');
-      row.className = 'sched-row' + (job.disabled ? ' disabled' : '');
-      row.setAttribute('role', 'button');
-      row.setAttribute('tabindex', '0');
-      row.title = job.full || (job.text + '｜' + job.repeat);
-      var info = document.createElement('div');
-      info.className = 'sched-row-info';
-      var when = document.createElement('span');
-      when.className = 'sched-row-when';
-      /* 「今天 02:00」只在整分时变，倒计时每秒都可能变：拆成两段，
-       * 每秒那次只重写 gapEl，不碰整行。 */
-      var whenEl = document.createElement('span');
-      whenEl.textContent = job.when + ' · ' + job.repeat + (job.disabled ? ' · 已暂停' : '');
-      var gapEl = document.createElement('span');
-      gapEl.className = 'sched-row-gap';
-      gapEl.textContent = job.gap;
-      job.whenEl = whenEl;
-      job.gapEl = gapEl;
-      when.appendChild(whenEl);
-      when.appendChild(gapEl);
-      var text = document.createElement('span');
-      text.className = 'sched-row-text';
-      text.textContent = job.short || job.text;
-      info.appendChild(when);
-      info.appendChild(text);
-      var acts = document.createElement('div');
-      acts.className = 'sched-row-actions';
-      acts.appendChild(schedAction('↑', '上移（更早执行）', function () {
-        vscode.postMessage({ type: 'scheduleAction', id: job.id, action: 'up' });
-      }));
-      acts.appendChild(schedAction('↓', '下移（更晚执行）', function () {
-        vscode.postMessage({ type: 'scheduleAction', id: job.id, action: 'down' });
-      }));
-      acts.appendChild(schedAction('✕', '撤销这条定时任务', function () {
-        vscode.postMessage({ type: 'scheduleAction', id: job.id, action: 'delete' });
-      }));
-      row.appendChild(info);
-      row.appendChild(acts);
-      function open() { vscode.postMessage({ type: 'scheduleManage', id: job.id }); }
-      row.addEventListener('click', open);
-      row.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-      });
-      schedItems.appendChild(row);
-    });
-    renderSchedHead();
-    schedItems.hidden = !schedExpanded;
-    schedHead.setAttribute('aria-expanded', schedExpanded ? 'true' : 'false');
-    startSchedTick();
+    for (var i = 0; i < queue.length; i++) {
+      if ('q:' + queue[i].id === row.id) { queue.splice(i, 1); break; }
+    }
+    renderTasks();
   }
 
-  /* 折叠时也要能一眼看到最早那条什么时候跑；它的倒计时同样要跟着走秒，
-   * 所以单独抽出来，每秒重算那一次也调它。 */
-  function renderSchedHead() {
-    if (!schedNext || !schedJobs.length) { return; }
-    var first = schedJobs[0];
-    schedNext.textContent = (first.disabled ? '已暂停 · ' : '') + first.when + first.gap;
-    schedList.title = schedJobs.map(function (j) {
-      return (j.disabled ? '[已暂停] ' : '') + j.when + j.gap + ' · ' + j.repeat + ' · ' + j.text;
-    }).join('\n');
+  /* 上移/下移走统一的 taskReorder：宿主按完整 id 序列重排，前端只管把
+   * 相邻两条换个位置交上去。 */
+  function taskMove(id, delta) {
+    var ids = taskRows.map(function (r) { return r.id; });
+    var i = ids.indexOf(id);
+    var to = i + delta;
+    if (i < 0 || to < 0 || to >= ids.length) { return; }
+    ids.splice(to, 0, ids.splice(i, 1)[0]);
+    vscode.postMessage({ type: 'taskReorder', ids: ids });
   }
 
+  function taskReorderByIds(ids) {
+    taskOrderOverride = ids.slice();
+    /* 本地先按新顺序重排，手感立刻跟上；宿主落库后会回推权威顺序。 */
+    var pos = {};
+    ids.forEach(function (id, i) { pos[id] = i + 1; });
+    schedJobs.forEach(function (j) { if (pos['s:' + j.id]) { j.seq = pos['s:' + j.id]; } });
+    queue.forEach(function (q) { if (pos['q:' + q.id]) { q.seq = pos['q:' + q.id]; } });
+    renderTasks();
+    vscode.postMessage({ type: 'taskReorder', ids: ids });
+  }
 
-  /* 到点却赶上主任务还在跑：这一块平时隐藏，出现时默认展开。用户可以直接
-   * 在这里撤销或调整顺序，不必等当前回复跑完。 */
-  function renderAutoQueue(items) {
-    if (!autoList) { return; }
-    autoJobs = Array.isArray(items) ? items.slice() : [];
-    autoList.hidden = autoJobs.length === 0;
-    if (!autoJobs.length) { return; }
-    autoCount.textContent = '定时待执行 ' + autoJobs.length;
-    autoNext.textContent = '当前回复结束后依次执行';
-    autoItems.innerHTML = '';
-    autoJobs.forEach(function (job, index) {
-      var row = document.createElement('div');
-      row.className = 'sched-row auto-row';
-      row.title = job.full || job.text;
-      var info = document.createElement('div');
-      info.className = 'sched-row-info';
-      var when = document.createElement('span');
-      when.className = 'sched-row-when';
-      when.textContent = (index + 1) + '. ' + (job.when || '已到点');
-      var text = document.createElement('span');
-      text.className = 'sched-row-text';
-      text.textContent = job.text || '';
-      info.appendChild(when);
-      info.appendChild(text);
-      var acts = document.createElement('div');
-      acts.className = 'sched-row-actions';
-      function act(action) {
-        vscode.postMessage({ type: 'autoQueueAction', id: job.id, action: action });
+  /* 拖动：整行是拖源，落到另一行的上半/下半决定插到前面还是后面。
+   * 只用原生 HTML5 drag，老 Electron 完全支持，不需要鼠标位置计算。 */
+  function bindTaskDrag(el, row) {
+    el.addEventListener('dragstart', function (e) {
+      taskDragId = row.id;
+      el.classList && el.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', row.id); } catch (_) { /* 老 webview 可能拒绝 */ }
       }
-      acts.appendChild(schedAction('↑', '上移', function () { act('up'); }));
-      acts.appendChild(schedAction('↓', '下移', function () { act('down'); }));
-      acts.appendChild(schedAction('✕', '撤销', function () { act('remove'); }));
-      row.appendChild(info);
-      row.appendChild(acts);
-      autoItems.appendChild(row);
+    });
+    el.addEventListener('dragover', function (e) {
+      if (!taskDragId || taskDragId === row.id) { return; }
+      if (e.preventDefault) { e.preventDefault(); }
+      if (e.dataTransfer) { e.dataTransfer.dropEffect = 'move'; }
+      if (taskDragOverId !== row.id) {
+        taskDragOverId = row.id;
+        markDropTarget(taskItemsEl, row.id);
+      }
+    });
+    el.addEventListener('dragleave', function () {
+      if (taskDragOverId === row.id) { taskDragOverId = ''; }
+      el.classList && el.classList.remove('drop-into');
+    });
+    el.addEventListener('drop', function (e) {
+      if (e.preventDefault) { e.preventDefault(); }
+      el.classList && el.classList.remove('drop-into');
+      var fromId = taskDragId;
+      taskDragId = '';
+      taskDragOverId = '';
+      if (!fromId || fromId === row.id) { return; }
+      var ids = taskRows.map(function (r) { return r.id; });
+      var from = ids.indexOf(fromId);
+      var to = ids.indexOf(row.id);
+      if (from < 0 || to < 0) { return; }
+      ids.splice(from, 1);
+      ids.splice(to, 0, fromId);
+      taskReorderByIds(ids);
+    });
+    el.addEventListener('dragend', function () {
+      taskDragId = '';
+      taskDragOverId = '';
+      el.classList && el.classList.remove('dragging');
+      markDropTarget(taskItemsEl, '');
     });
   }
 
+  function markDropTarget(container, id) {
+    if (!container) { return; }
+    for (var i = 0; i < container.children.length; i++) {
+      var child = container.children[i];
+      var on = child.getAttribute('data-id') === id;
+      if (child.classList) {
+        if (on) { child.classList.add('drop-into'); } else { child.classList.remove('drop-into'); }
+      }
+    }
+  }
+
+  function renderTasks() {
+    if (!taskEl) { return; }
+    taskRows = buildTaskRows();
+    /* 拖动/插入类操作后宿主会回推一份新顺序；此时用宿主顺序覆盖本地 seq，
+     * 否则下一次重绘又会按旧 seq 排回去（看起来像拖动没生效）。 */
+    if (taskOrderOverride && taskOrderOverride.length) {
+      var pos = {};
+      taskOrderOverride.forEach(function (id, i) { pos[id] = i + 1; });
+      taskRows.forEach(function (r) { if (pos[r.id]) { r.seq = pos[r.id]; } });
+      taskRows.sort(function (a, b) { return a.seq - b.seq; });
+      schedJobs.forEach(function (j) { if (pos['s:' + j.id]) { j.seq = pos['s:' + j.id]; } });
+      queue.forEach(function (q) { if (pos['q:' + q.id]) { q.seq = pos['q:' + q.id]; } });
+      taskOrderOverride = null;
+    }
+    taskEl.hidden = taskRows.length === 0 && !queuePaused;
+    if (taskEl.hidden) { stopTaskTick(); return; }
+    paintTaskCounts();
+    taskItemsEl.innerHTML = '';
+    taskRows.forEach(function (row, i) {
+      var el = buildTaskRow(row, i);
+      bindTaskDrag(el, row);
+      taskItemsEl.appendChild(el);
+    });
+    startTaskTick();
+  }
+
+  function paintTaskClocks() {
+    if (!taskRows.length) { return; }
+    var now = Date.now();
+    var changed = false;
+    taskRows.forEach(function (row) {
+      if (row.kind !== 'once' || !row.at) { return; }
+      var g = gapText(row.at, now);
+      if (g === row.gap) { return; }
+      row.gap = g;
+      changed = true;
+      if (row._gapEl) { row._gapEl.textContent = g; }
+    });
+    /* 清单头部的「下一条」也带倒计时：它由 paintTaskCounts 拼出来，
+     * 只在倒计时真的变了才重算一次，避免每秒都动 DOM。 */
+    if (changed && taskCountEl) { paintTaskCounts(); }
+    /* 到点却还没被执行（页面在后台被节流）：节流 5 秒向宿主确认一次。 */
+    var due = taskRows.some(function (r) { return r.kind === 'once' && r.at && !r.disabled && r.at <= now; });
+    if (due && now - taskTickAt >= 5000) {
+      taskTickAt = now;
+      vscode.postMessage({ type: 'scheduleRefresh' });
+    }
+  }
+
+  function stopTaskTick() {
+    if (taskTickTimer) { clearInterval(taskTickTimer); taskTickTimer = 0; }
+  }
+
+  function startTaskTick() {
+    if (!taskRows.length) { stopTaskTick(); return; }
+    if (taskTickTimer) { return; }
+    taskTickTimer = setInterval(paintTaskClocks, 1000);
+  }
+
+  if (taskPauseBtn) {
+    taskPauseBtn.addEventListener('click', function () {
+      queuePaused = !queuePaused;
+      userPaused = queuePaused;
+      renderTasks();
+      if (!queuePaused) {
+        timeoutStreak = 0;
+        pumpQueue();
+        phaseText.textContent = '队列已继续';
+      } else {
+        phaseText.textContent = '队列已暂停：待发送的消息挂起，点「继续队列」恢复';
+      }
+      phaseText.className = 'ptext';
+    });
+  }
   /* 撤回条目（v1.10）：本轮 Agent 真实写入了文件时，在回复下方给一行
    * 「↩ 撤回本轮改动」，点一下恢复原内容/删除新建文件。快照在宿主内存里
    * 只保留最近几轮，重启后点击会得到「快照已失效」提示。 */
@@ -1056,7 +1353,7 @@
     queuePaused = false;
     timeoutStreak = 0;
     lastErrorKind = '';
-    renderQueue();
+    renderTasks();
     /* 换会话就是换了一屏内容：看到最新一条并恢复跟随，别沿用上一屏
      * 「停在中间」的滚动位置。 */
     scrollDownForce();
@@ -1117,92 +1414,15 @@
     renderAttachments();
   }
 
-  function renderQueue() {
-    if (!queueEl) { return; }
-    queueEl.hidden = queue.length === 0;
-    queueEl.textContent = '';
-    if (!queue.length) { return; }
-
-    var head = document.createElement('div');
-    head.className = 'queue-head';
-    var title = document.createElement('span');
-    title.textContent = '待发送 (' + queue.length + ')' + (queuePaused ? ' · 已暂停' : '');
-    head.appendChild(title);
-    var resume = qbtn('继续队列', function () {
-      queuePaused = false;
-      /* 手动继续 = 重新开始计数，否则上一轮的超时会让它立刻又被暂停。 */
-      timeoutStreak = 0;
-      renderQueue();
-      pumpQueue();
-    });
-    resume.hidden = !queuePaused;
-    head.appendChild(resume);
-    var clearAll = qbtn('全部撤回', function () {
-      queue = [];
-      queuePaused = false;
-      renderQueue();
-      phaseText.textContent = '已清空暂存队列';
-      phaseText.className = 'ptext';
-    });
-    head.appendChild(clearAll);
-    queueEl.appendChild(head);
-
-    queue.forEach(function (item, i) {
-      var row = document.createElement('div');
-      row.className = 'qitem';
-      if (item.editing) {
-        var ta = document.createElement('textarea');
-        ta.className = 'qedit';
-        ta.rows = 2;
-        ta.value = item.text;
-        row.appendChild(ta);
-        var editBar = document.createElement('div');
-        editBar.className = 'qactions';
-        editBar.appendChild(qbtn('保存', function () {
-          var v = ta.value.trim();
-          if (!v) { queue.splice(i, 1); }
-          else { item.text = v; item.editing = false; }
-          renderQueue();
-          ta.focus();
-        }));
-        editBar.appendChild(qbtn('取消', function () {
-          item.editing = false;
-          renderQueue();
-        }));
-        row.appendChild(editBar);
-        setTimeout(function () { ta.focus(); }, 0);
-      } else {
-        var body = document.createElement('div');
-        body.className = 'qtext';
-        body.textContent = (i + 1) + '. ' + item.text;
-        row.appendChild(body);
-        var acts = document.createElement('div');
-        acts.className = 'qactions';
-        var editBtn = qbtn('✎', function () { item.editing = true; renderQueue(); }, '编辑');
-        editBtn.className = 'qbtn ic';
-        acts.appendChild(editBtn);
-        var up = qbtn('↑', function () {
-          if (i > 0) { queue.splice(i - 1, 0, queue.splice(i, 1)[0]); renderQueue(); }
-        });
-        up.disabled = i === 0;
-        acts.appendChild(up);
-        var down = qbtn('↓', function () {
-          if (i < queue.length - 1) { queue.splice(i + 1, 0, queue.splice(i, 1)[0]); renderQueue(); }
-        });
-        down.disabled = i === queue.length - 1;
-        acts.appendChild(down);
-        var rmBtn = qbtn('✕', function () { queue.splice(i, 1); renderQueue(); }, '撤回');
-        rmBtn.className = 'qbtn ic';
-        acts.appendChild(rmBtn);
-        row.appendChild(acts);
-      }
-      queueEl.appendChild(row);
-    });
-  }
-
+  /* 待发送队列已并入上面的任务清单：这里只保留「入队」这一个入口，
+   * 渲染统一由 renderTasks 负责（队列项与定时任务同属一张清单）。 */
   function enqueue(text) {
-    queue.push({ id: ++queueSeq, text: text, editing: false });
-    renderQueue();
+    /* seq 让待发送与定时任务共用同一个顺序刻度：取当前清单末尾 +1，
+     * 新消息永远排在队尾，拖动后交回宿主的顺序也不会打乱。 */
+    var tail = 0;
+    taskRows.forEach(function (r) { if (Number(r.seq) > tail) { tail = Number(r.seq); } });
+    queue.push({ id: ++queueSeq, text: text, editing: false, seq: tail + 1 });
+    renderTasks();
     phaseText.textContent = '已暂存 ' + queue.length + ' 条，当前回复完成后按顺序发送';
     phaseText.className = 'ptext';
   }
@@ -1210,7 +1430,7 @@
   function pumpQueue() {
     if (busy || queuePaused || !queue.length) { return; }
     var next = queue.shift();
-    renderQueue();
+    renderTasks();
     dispatch(next.text);
   }
 
@@ -1286,22 +1506,12 @@
       renderMemoryDetail(lastMemory || { forgotten: [], compressed: [] });
     });
   }
-  if (schedHead) {
-    schedHead.addEventListener('click', function () {
-      schedExpanded = !schedExpanded;
-      schedItems.hidden = !schedExpanded;
-      schedList.className = 'schedlist' + (schedExpanded ? ' open' : '');
-      schedHead.setAttribute('aria-expanded', schedExpanded ? 'true' : 'false');
-      /* 展开/收起会改变 DOM 高度，倒计时先对齐一次，不必等下一秒。 */
-      repaintSchedules();
-    });
-  }
   /* 页面被切到后台时浏览器会节流 setInterval，回来第一件事就是对一次时间，
    * 否则会先显示一个过期的「还有 3 秒」再跳。
    * 注意：老 Electron 上没有 document.hidden（undefined 恒假），写成
    * !document.hidden 的话每次 visibilitychange 都会白刷一次。 */
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden === false) { repaintSchedules(); }
+    if (document.hidden === false) { paintTaskClocks(); }
   });
   if (flagWrite) {
     flagWrite.addEventListener('click', function () { vscode.postMessage({ type: 'writeMode' }); });
@@ -1314,6 +1524,11 @@
   }
   if (flagSubtask) {
     flagSubtask.addEventListener('click', function () { vscode.postMessage({ type: 'subtaskMode' }); });
+  }
+  if (flagPlan) {
+    /* 计划模式是三态，点一下弹选择器（面板→宿主→QuickPick），
+     * 不在按钮上循环切换：误点两次就到「只读」，很难察觉。 */
+    flagPlan.addEventListener('click', function () { vscode.postMessage({ type: 'planMode' }); });
   }
   if (sessionBtn && sessionMenu) {
     sessionBtn.addEventListener('click', function (e) {
@@ -1730,6 +1945,17 @@
             ? '子任务模式：开（独立子任务可交给子代理，点击关闭）'
             : '子任务模式：关（点击开启）';
         }
+        if (flagPlan) {
+          var pm = msg.planMode === 'on' ? 'on' : (msg.planMode === 'readOnly' ? 'readOnly' : 'off');
+          flagPlan.textContent = pm === 'off' ? '计划：关' : (pm === 'on' ? '计划：开' : '计划：只读');
+          flagPlan.className = 'flag' + (pm === 'off' ? '' : ' on');
+          flagPlan.setAttribute('aria-pressed', pm === 'off' ? 'false' : 'true');
+          flagPlan.title = pm === 'off'
+            ? '计划模式：关（点击先出计划、写文件前先交改动申请）'
+            : pm === 'on'
+              ? '计划模式：开（先出计划；写文件前先交改动申请，批准后执行）'
+              : '计划模式：只读（这一轮只调研出计划，不写任何文件）';
+        }
         if (msg.sessions) {
           switchScreen(msg.activeId, 0, true);
           renderSessionList(msg.sessions, msg.activeId);
@@ -1752,10 +1978,28 @@
         applyMemory(msg.memory);
         break;
       case 'schedules':
-        renderSchedules(msg.items);
+        /* 定时任务与待发送合并成一张清单渲染：两路数据各自更新，
+         * 谁到齐谁重绘，顺序由 buildTaskRows 统一合成。 */
+        if (Array.isArray(msg.items)) {
+          schedJobs = msg.items.map(function (it, i) {
+            return {
+              id: it.id,
+              at: Number(it.at) || 0,
+              when: it.when || '',
+              gap: it.gap || '',
+              repeat: it.repeat || '',
+              disabled: it.disabled === true,
+              short: it.short || '',
+              text: it.text || it.short || '',
+              seq: Number(it.seq) || (i + 1)
+            };
+          });
+        }
+        renderTasks();
         break;
       case 'autoQueue':
-        renderAutoQueue(msg.items);
+        autoJobs = Array.isArray(msg.items) ? msg.items.slice() : [];
+        renderTasks();
         break;
       case 'busy':
         if (msg.value) {
@@ -1949,10 +2193,10 @@
            * 确认超时而挂起的暂停状态一并放行。否则「暂停」会一直粘着——后面
            * 每一轮都成功、却仍然停在「已暂停」，排队的任务永远等一个人来点
            * 「继续队列」，看起来就像成功了也不往下跑。 */
-          if (!hadError) {
+          if (!hadError && !userPaused) {
             queuePaused = false;
             timeoutStreak = 0;
-            renderQueue();
+            renderTasks();
           }
           /* 超时不算「队列的错」：上一轮等太久被掐断，和排队的下一条内容无关，
            * 接着发；连续超时到上限（多半是服务已经死了）才停下来等人。 */
@@ -1965,7 +2209,7 @@
             setTimeout(pumpQueue, 60);
           } else if (hadError) {
             queuePaused = true;
-            renderQueue();
+            renderTasks();
             phaseText.textContent = (lastErrorKind === 'timeout'
               ? '连续 ' + timeoutStreak + ' 条请求超时，队列已暂停（点「继续队列」发送剩余 ' + queue.length + ' 条）'
               : '出错了，队列已暂停（点「继续队列」发送剩余 ' + queue.length + ' 条）');
@@ -1979,7 +2223,7 @@
           /* 队列空了也要撤掉暂停标记：下次再排队不该一上来就显示「已暂停」。 */
           queuePaused = false;
           timeoutStreak = 0;
-          renderQueue();
+          renderTasks();
         }
         break;
       case 'mentionFiles':
@@ -2016,7 +2260,7 @@
         queuePaused = false;
         timeoutStreak = 0;
         lastErrorKind = '';
-        renderQueue();
+        renderTasks();
         attachments = [];
         renderAttachments();
         phaseText.textContent = '就绪';

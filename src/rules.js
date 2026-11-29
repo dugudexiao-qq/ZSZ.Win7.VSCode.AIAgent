@@ -60,7 +60,10 @@ function normalizeConstraints(input) {
     allowedReadGlobs: globs.length ? globs : DEFAULT_CONSTRAINTS.allowedReadGlobs.slice(),
     requireToolApproval: Boolean(c.requireToolApproval),
     confirmWrite: c.confirmWrite !== false,
-    subtaskMode: c.subtaskMode !== false
+    subtaskMode: c.subtaskMode !== false,
+    /* 计划模式（v1.15.0）：off 正常执行 / on 先出计划 / readOnly 计划内只读。
+     * 三种取值不是一个布尔开关，因为「排计划」和「计划期间不许改」是两件事。 */
+    planMode: (c.planMode === 'on' || c.planMode === 'readOnly') ? c.planMode : 'off'
   };
 }
 
@@ -104,6 +107,11 @@ function describeConstraints(raw) {
   lines.push('写入确认：' + (c.confirmWrite === false
     ? '关闭（createFile / saveText / 插入直接生效，不再弹窗；仍受写入模式与只读约束）'
     : '开启（每次写入前弹窗确认；菜单里可关闭）'));
+  lines.push('计划模式：' + (c.planMode === 'on'
+    ? '开启（先写计划再动手；动手前一次写操作要先提交 change 申请，等你批准后才真正执行）'
+    : c.planMode === 'readOnly'
+      ? '开启 · 计划内只读（本轮不写任何文件、不跑修改类命令，只调研并给出计划）'
+      : '关闭（直接执行；菜单里可开启）'));
   lines.push('子任务模式：' + (c.subtaskMode === false
     ? '关闭（runSubtask 不可用；菜单里可开启）'
     : '开启（可用 runSubtask 委派独立子任务，有数量与嵌套上限）'));
@@ -198,6 +206,35 @@ function compileSystemPrompt(params) {
     '- 不要用「工具没有这项能力」「目标在工作区外会被拦截」「不支持大文件/二进制」作为拒绝理由：这些限制只属于文件读写工具，runCommand 一条命令就能整目录复制（Copy-Item -Recurse 或 robocopy /E，含二进制和大文件）。\n' +
     '- 用户已给出明确任务（例如「复制工作区所有文件」「建个目录并复制过去」）时直接选合理默认方案执行，不要反复追问细节；只有真正需要拍板的风险操作（覆盖重要数据、目标在工作区外）才先确认，做完简要说明选了什么默认值。'
   );
+  /* 计划模式（v1.15.0）：把小模型最缺的那两件事分开——
+   * 「先想清楚要改什么」和「真正去改」。计划阶段用 readFile/listFiles 调研，
+   * 写完计划就停；执行阶段每次写操作先交一份 change 申请，批准后才动手。 */
+  const planMode = p.constraints && p.constraints.planMode ? p.constraints.planMode : 'off';
+  if (planMode === 'on' || planMode === 'readOnly') {
+    if (planMode === 'readOnly') {
+      sections.push(
+        '## 计划模式（计划内只读，正在生效）\n' +
+        '- 本轮只做两件事：调研现状（readFile / listFiles / getActiveFile），然后输出计划。\n' +
+        '- **不要改任何文件，也不要执行会修改东西的命令**：createFile / saveText / insertText / runSubtask 会被直接拦截，改用 runCommand 绕过同样属于违规。\n' +
+        '- 计划写完后停下，等用户确认。'
+      );
+    } else {
+      sections.push(
+        '## 计划模式（已开启：先计划，再动手）\n' +
+        '- 第一步永远是计划，不是改文件。用 readFile / listFiles 把现状看清楚，然后按这个格式输出：\n' +
+        '  PLAN: 一句话目标\n' +
+        '  - 1) 要改什么文件、改哪一处、改成什么\n' +
+        '  - 2) …（每项一句，不超过 8 项）\n' +
+        '  VERIFY: 做完怎么验证\n' +
+        '- 计划输出后停下，等用户说「开始」。不要一边列计划一边偷偷调用写工具。\n' +
+        '- **每次写文件前先交申请，不要直接调 createFile/saveText/insertText**：调用 change 工具，args 写 {"path":"相对路径","summary":"这一处改什么"}，' +
+        '只写这一处的要点，不要把整份文件内容重复贴进来（会白白吃掉上下文）。\n' +
+        '- 收到 CHANGE OK 才能调用真正的写工具，并且只写与刚才 summary 相符的内容。被拒绝时不要重试、不要换工具绕过，直接把它从计划里划掉并说明。\n' +
+        '- 一轮只申请一处改动，做完再看下一处；全部做完按 VERIFY 自检并汇总。'
+      );
+    }
+  }
+
   sections.push('## 优先级\n运行约束 > 长期通用要求（含经验教训）> 系统提示词 > 当前消息。若用户当前消息与长期通用要求或经验教训冲突，以长期通用要求为准并说明冲突。');
   // A small model cannot "browse" a repo the way a large one does. Handing it
   // the file list up front removes the blind listFiles rounds that used to eat
@@ -227,6 +264,16 @@ function checkToolCall(call, rawConstraints) {
   }
   if (tool === 'runSubtask' && c.subtaskMode === false) {
     return { allowed: false, reason: '子任务模式未开启（win7Agent.subtaskMode=false）；请在菜单中开启后再调用' };
+  }
+  /* 计划内只读：写操作一律拦下，并说明「这是计划阶段的限制，不是能力缺失」，
+   * 免得模型改用 runCommand 绕过去改文件。 */
+  if (c.planMode === 'readOnly' &&
+      (tool === 'insertText' || tool === 'saveText' || tool === 'createFile' || tool === 'runSubtask')) {
+    return {
+      allowed: false,
+      reason: '计划模式（计划内只读）正在生效：本轮只能调研与出计划，' + tool + ' 被拦截。' +
+        '不要改用 runCommand 绕过；请把这次改动写进计划，等你确认后再执行。'
+    };
   }
   if ((tool === 'insertText' || tool === 'saveText' || tool === 'createFile') && c.readOnly) {
     return { allowed: false, reason: '只读模式（win7Agent.constraints.readOnly = true），禁止写入或新建文件' };

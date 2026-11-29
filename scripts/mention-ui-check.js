@@ -696,13 +696,20 @@ check('a scheduled turn carries a clock badge, live and after a replay', functio
  * 断言下一条会被真的发出去，而不是停在「已暂停」。 */
 
 function tick(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+/* 任务清单里的纯文本：断言只看「有没有这条」，不关心行内怎么排。 */
+function taskText() {
+  return (els.taskitems.children || []).map(function (r) { return r.textContent; }).join('\n');
+}
+function taskQueued(text) {
+  return taskText().indexOf(text) !== -1;
+}
+/* v1.15.0：待发送队列并进了任务清单，暂停状态看清单头部的开关：
+ * 按钮写着「继续队列」就说明当前是暂停态。 */
 function queueHead() {
-  const box = els.queue;
-  return box && !box.hidden ? box.children[0] : null;
+  return els.taskpause || null;
 }
 function queuePaused() {
-  const head = queueHead();
-  return !!(head && /已暂停/.test(head.textContent));
+  return !!els.taskpause && /继续队列/.test(els.taskpause.textContent);
 }
 function sendsAfter(mark) {
   return posted.slice(mark).filter(function (m) { return m.type === 'send'; });
@@ -712,7 +719,7 @@ async function round(kind, text, queuedText) {
   hostMessage({ type: 'busy', value: true, startedAt: Date.now() });
   input.value = queuedText;
   fire(els.send, 'click');
-  assert.ok(els.queue.hidden === false, 'precondition: the message must be queued');
+  assert.ok(taskQueued(queuedText), 'precondition: the message must be queued: ' + taskText());
   const mark = posted.length;
   hostMessage({ type: 'error', text: text, kind: kind });
   hostMessage({ type: 'done' });
@@ -720,82 +727,135 @@ async function round(kind, text, queuedText) {
   return sendsAfter(mark);
 }
 
-/* ---- v1.13.2 面板顶部展示已排定的定时任务 ---- */
+/* ---- v1.15.0 任务队列：待发送与定时任务在同一张清单里 ---- */
 
-check('the schedule strip is hidden when nothing is scheduled', function () {
+check('the task queue is hidden when there is nothing to run', function () {
   hostMessage({ type: 'schedules', items: [] });
-  assert.strictEqual(els.schedlist.hidden, true,
-    'an empty schedule must not take panel space');
+  assert.strictEqual(els.tasklist.hidden, true, 'an empty queue must not take panel space');
 });
 
-check('scheduled tasks render as clickable rows with time, repeat and paused state', function () {
-  hostMessage({ type: 'schedules', items: [
-    { id: 'j1', when: '明天 02:00', gap: '（还有 7 小时）', repeat: '每天', disabled: false,
-      short: '检查所有失效链接', text: '检查所有失效链接', full: '明天 02:00 · 每天' },
-    { id: 'j2', when: '12-01 09:00', gap: '（还有 3 天）', repeat: '仅一次', disabled: true,
-      short: '跑一次批处理', text: '跑一次批处理', full: '12-01 09:00 · 仅一次' }
-  ] });
-  assert.strictEqual(els.schedlist.hidden, false, 'the strip must appear once a task exists');
-  assert.ok(/定时任务 2/.test(els.schedcount.textContent), 'the count must be visible');
-  assert.ok(/明天 02:00/.test(els.schednext.textContent),
-    'collapsed header still names the next fire time, not just a count');
-  assert.strictEqual(els.scheditems.children.length, 2, 'one row per scheduled task');
-  const row0 = els.scheditems.children[0];
-  const row1 = els.scheditems.children[1];
-  assert.ok(/每天/.test(row0.children[0].children[0].textContent) && !/disabled/.test(row0.className),
-    'an enabled task shows its repeat rule');
-  assert.ok(/已暂停/.test(row1.children[0].children[0].textContent) && /disabled/.test(row1.className),
-    'a paused task must be visibly marked, not silently listed');
-  assert.strictEqual(row0.children[0].children[1].textContent, '检查所有失效链接', 'the text snippet must be shown');
-  assert.strictEqual(row0.children[1].children.length, 3, 'each row needs up / down / undo controls');
-
-  posted.length = 0;
-  fire(row0.children[1].children[2], 'click');
-  assert.strictEqual(posted[0].type, 'scheduleAction', 'the ✕ control must ask the host to undo');
-  assert.strictEqual(posted[0].action, 'delete');
-  assert.strictEqual(posted[0].id, 'j1');
-
-  posted.length = 0;
-  fire(row0, 'click');
-  assert.strictEqual(posted.length, 1, 'clicking a row must open the manager');
-  assert.strictEqual(posted[0].type, 'scheduleManage');
-  assert.strictEqual(posted[0].id, 'j1', 'the clicked task id must reach the host, not just any task');
-});
-
-check('a due job waiting on the current turn is visible and editable', function () {
-  hostMessage({ type: 'autoQueue', items: [
-    { id: 'q1', text: '等待中的批处理', when: '02:00 已到点', full: '等待中的批处理' },
-    { id: 'q2', text: '第二条', when: '02:01 已到点', full: '第二条' }
-  ] });
-  assert.strictEqual(els.autolist.hidden, false, 'the pending queue must appear while a turn is running');
-  assert.ok(/定时待执行 2/.test(els.autocount.textContent), 'the pending count must be visible');
-  assert.strictEqual(els.autoitems.children.length, 2, 'one row per queued job');
-  const row = els.autoitems.children[1];
-  assert.ok(/第二条/.test(row.children[0].textContent), 'queued text must be shown');
-  posted.length = 0;
-  fire(row.children[1].children[0], 'click');
-  assert.strictEqual(posted[0].type, 'autoQueueAction');
-  assert.strictEqual(posted[0].action, 'up');
-  assert.strictEqual(posted[0].id, 'q2');
-  fire(row.children[1].children[2], 'click');
-  assert.strictEqual(posted[1].action, 'remove', 'queued jobs must be undoable before they start');
-
+check('scheduled and queued tasks share one list, ordered by seq', function () {
   hostMessage({ type: 'autoQueue', items: [] });
-  assert.strictEqual(els.autolist.hidden, true, 'an empty pending queue must not take panel space');
+  hostMessage({ type: 'schedules', items: [
+    { id: 'j1', at: Date.now() + 3600e3, when: '明天 02:00', gap: '（还有 7 小时）', repeat: '每天',
+      disabled: false, short: '检查所有失效链接', text: '检查所有失效链接', seq: 100002 },
+    { id: 'j2', at: Date.now() + 7200e3, when: '12-01 09:00', gap: '（还有 3 天）', repeat: '仅一次',
+      disabled: true, short: '跑一次批处理', text: '跑一次批处理', seq: 100001 }
+  ] });
+  assert.strictEqual(els.tasklist.hidden, false, 'the queue must appear once a task exists');
+  assert.ok(/定时 2/.test(els.taskcount.textContent), 'both scheduled jobs must be counted: ' + els.taskcount.textContent);
+  assert.strictEqual(els.taskitems.children.length, 2, 'one row per task');
+  /* seq 小的在前：拖动/调序就是改这个号，所以渲染必须按它排。 */
+  const first = els.taskitems.children[0];
+  const second = els.taskitems.children[1];
+  assert.ok(/跑一次批处理/.test(first.textContent), 'the smaller seq must render first');
+  assert.ok(/检查所有失效链接/.test(second.textContent));
+  assert.ok(/已暂停/.test(first.textContent), 'a paused task must be visibly marked');
+  assert.ok(/定时/.test(first.textContent), 'scheduled rows carry a kind badge');
+
+  /* 折叠是默认态：每行只有一行头，没有全文块。 */
+  assert.strictEqual(first.children.length, 1, 'a row starts collapsed');
+
+  posted.length = 0;
+  fire(first.children[0], 'click');            // 点行头 = 展开
+  const expanded = els.taskitems.children[0];
+  assert.ok(expanded.children.length > 1, 'clicking the row must reveal the full text');
+  assert.ok(/跑一次批处理/.test(expanded.children[1].textContent), 'the expanded body must carry the full text');
+  assert.ok(/task-act/.test(expanded.children[1].children[1].children[0].className),
+    'the expanded body must offer per-task actions');
+  assert.ok(/task-act/.test(expanded.children[0].children[expanded.children[0].children.length-1].children[0].className),
+    'the collapsed header must keep the inline actions');
+
+  /* 展开块里的操作条：前面若干是通用项（↑ / ↓ / 立即执行 / 复制），
+   * 这里按文字找，不按下标——按钮增删不该让这条用例变脆。 */
+  const bar = expanded.children[1].children[1];
+  const runBtn = bar.children.filter(function (b) { return /立即执行/.test(b.textContent); })[0];
+  assert.ok(runBtn, 'the expanded body must offer 立即执行 for a scheduled task');
+  posted.length = 0;
+  fire(runBtn, 'click');
+  assert.strictEqual(posted[0].type, 'taskAction', 'acting on a task must go back to the host');
+  assert.strictEqual(posted[0].action, 'run');
+  assert.strictEqual(posted[0].id, 's:j2', 'the prefixed id must identify which task');
+  hostMessage({ type: 'schedules', items: [] });
 });
 
-check('the strip collapses by default and remembers the user choice across refreshes', function () {
-  assert.strictEqual(els.scheditems.hidden, true, 'rows start collapsed so the strip stays one line');
-  fire(els.schedhead, 'click');
-  assert.strictEqual(els.scheditems.hidden, false, 'the header toggles rows open');
+check('a due job waiting on the current turn joins the same list', function () {
   hostMessage({ type: 'schedules', items: [
-    { id: 'j1', when: '明天 02:00', gap: '', repeat: '每天', disabled: false, short: 'x', text: 'x', full: 'x' }
+    { id: 'j9', at: Date.now() + 3600e3, when: '明天 02:00', gap: '（还有 1 小时）', repeat: '每天',
+      disabled: false, short: '定时的那条', text: '定时的那条', seq: 100001 }
   ] });
-  assert.strictEqual(els.scheditems.hidden, false,
-    'a state refresh must not reopen/close a strip the user already toggled');
-  fire(els.schedhead, 'click');
-  assert.strictEqual(els.scheditems.hidden, true, 'the header toggles rows closed again');
+  hostMessage({ type: 'autoQueue', items: [
+    { id: 'q1', text: '等待中的批处理', when: '02:00 已到点', full: '等待中的批处理' }
+  ] });
+  assert.ok(/定时 1/.test(els.taskcount.textContent), 'the count must mention scheduled jobs');
+  assert.ok(/待发送 1/.test(els.taskcount.textContent) === false,
+    'due-but-pending jobs are counted as scheduled, not as typed messages');
+  hostMessage({ type: 'autoQueue', items: [] });
+  hostMessage({ type: 'schedules', items: [] });
 });
+
+check('the queue pause switch hangs typed messages without touching the schedule', function () {
+  hostMessage({ type: 'busy', value: true, startedAt: Date.now() });
+  input.value = '排队的一条';
+  fire(els.send, 'click');
+  const queued = els.taskitems.children.filter(function (c) { return /排队的一条/.test(c.textContent); })[0];
+  assert.ok(queued, 'a typed message while busy must show up in the queue');
+  assert.ok(/待发/.test(queued.textContent), 'typed messages carry their own badge');
+
+  posted.length = 0;
+  fire(els.taskpause, 'click');
+  assert.strictEqual(queuePausedState(), true, 'the pause switch must pause typed messages');
+  assert.ok(/继续队列/.test(els.taskpause.textContent), 'the switch must offer to resume');
+
+  /* 暂停只挂着，不发：这一轮结束后也不该自动发出去。 */
+  hostMessage({ type: 'done' });
+  assert.strictEqual(posted.filter(function (m) { return m.type === 'send'; }).length, 0,
+    'a paused queue must not send anything');
+
+  fire(els.taskpause, 'click');
+  assert.strictEqual(queuePausedState(), false, 'the switch must resume');
+  hostMessage({ type: 'cleared' });
+});
+
+check('rows are draggable and a drop hands the new order to the host', function () {
+  hostMessage({ type: 'schedules', items: [
+    { id: 'a1', at: Date.now() + 600e3, when: '今天 09:00', gap: '（还有 10 分钟）', repeat: '仅一次',
+      disabled: false, short: '第一条', text: '第一条', seq: 100001 },
+    { id: 'a2', at: Date.now() + 900e3, when: '今天 09:05', gap: '（还有 15 分钟）', repeat: '仅一次',
+      disabled: false, short: '第二条', text: '第二条', seq: 100002 }
+  ] });
+  const rows = els.taskitems.children;
+  assert.strictEqual(rows[0].attr_draggable, 'true', 'rows must be draggable');
+  posted.length = 0;
+  /* 把第二条拖到第一条的位置：模拟 dragstart → drop。 */
+  fire(rows[1], 'dragstart', { dataTransfer: { setData: function () {} } });
+  fire(rows[0], 'drop', { preventDefault: function () {} });
+  const reorder = posted.filter(function (m) { return m.type === 'taskReorder'; })[0];
+  assert.ok(reorder, 'a drop must ask the host to persist the new order');
+  assert.strictEqual(reorder.ids.join(','), 's:a2,s:a1', 'the dropped row must land where it was dropped: ' + reorder.ids.join(','));
+  hostMessage({ type: 'schedules', items: [] });
+});
+
+check('the queue keeps the user choice of open rows across refreshes', function () {
+  hostMessage({ type: 'schedules', items: [
+    { id: 'k1', at: Date.now() + 600e3, when: '今天 09:00', gap: '', repeat: '仅一次',
+      disabled: false, short: '展开我', text: '展开我', seq: 100001 }
+  ] });
+  fire(els.taskitems.children[0].children[0], 'click');
+  assert.strictEqual(els.taskitems.children[0].children.length > 1, true, 'precondition: expanded');
+  hostMessage({ type: 'schedules', items: [
+    { id: 'k1', at: Date.now() + 600e3, when: '今天 09:00', gap: '', repeat: '仅一次',
+      disabled: false, short: '展开我', text: '展开我', seq: 100001 }
+  ] });
+  assert.strictEqual(els.taskitems.children[0].children.length > 1, true,
+    'a refresh must not collapse a row the user opened');
+  hostMessage({ type: 'schedules', items: [] });
+});
+
+function queuePausedState() {
+  return /继续队列/.test(els.taskpause.textContent);
+}
+
 
 const scenarios = [];
 function checkAsync(name, fn) { scenarios.push({ name: name, fn: fn }); }
@@ -820,9 +880,9 @@ checkAsync('authentication errors still pause the queue (no point hammering a de
     'Authentication failed (HTTP 401). Check the API key with the "Set API Key" command.', '这条不该自动发');
   assert.strictEqual(sends.length, 0, 'a 401 must not be retried by the queue');
   assert.strictEqual(queuePaused(), true, 'the queue must pause and wait for a human');
-  const head = queueHead();
-  const resume = head.children.filter(function (c) { return c.className === 'qbtn'; })[0];
-  assert.ok(resume && resume.hidden === false, 'the resume button must be offered');
+  /* 暂停后必须给出恢复入口：任务清单头部的开关变成「继续队列」。 */
+  assert.ok(/继续队列/.test(els.taskpause.textContent) && els.taskpause.hidden !== true,
+    'the resume switch must be offered');
 });
 
 checkAsync('a confirm-timeout is treated like a human decision, not like a slow model', async function () {
@@ -884,7 +944,7 @@ checkAsync('a successful turn starts the next queued message right away (v1.12.1
   hostMessage({ type: 'delta', text: '第一件事做完了' });
   input.value = '接着做第二件事';
   fire(els.send, 'click');
-  assert.strictEqual(els.queue.hidden, false, 'precondition: the message must be queued');
+  assert.ok(/接着做第二件事/.test(els.taskitems.textContent || taskText()), 'precondition: the message must be queued');
   const mark = posted.length;
   hostMessage({ type: 'done' });
   await tick(120);
@@ -911,7 +971,7 @@ checkAsync('one successful turn resets the streak, so a later timeout still cont
  * 注意：用例里一旦推了非空清单，秒表就会挂着；结束时必须推空清单把它停掉，
  * 否则 1 秒后那次 tick 会拿着真实时间重算，污染后面的用例。 */
 
-function countdownRow() { return els.scheditems.children[0].children[0].textContent; }
+function countdownRow() { return els.taskitems.children[0].children[0].textContent; }
 
 checkAsync('the countdown ticks on its own while the panel stays open', async function () {
   const realNow = Date.now;
@@ -930,8 +990,8 @@ checkAsync('the countdown ticks on its own while the panel stays open', async fu
     await tick(1100);
     assert.ok(/还有 3[01] 秒/.test(countdownRow()),
       'the row countdown must follow the clock by itself: ' + countdownRow());
-    assert.ok(/还有 3[01] 秒/.test(els.schednext.textContent),
-      'the collapsed header countdown must tick too: ' + els.schednext.textContent);
+    assert.ok(/还有 3[01] 秒/.test(els.tasknext.textContent),
+      'the collapsed header countdown must tick too: ' + els.tasknext.textContent);
   } finally {
     hostMessage({ type: 'schedules', items: [] });
     Date.now = realNow;
@@ -966,8 +1026,8 @@ check('a paused task keeps its countdown but marks itself cut off', function () 
     { id: 'p1', at: Date.now() + 3600e3, when: '明天 02:00', gap: '（还有 1 小时）',
       repeat: '每天', disabled: true, short: '暂停的', text: '暂停的', full: 'x' }
   ] });
-  assert.ok(/已暂停/.test(els.scheditems.children[0].children[0].children[0].textContent),
-    'the paused marker must live with the time, not only in the row title');
+  assert.ok(/已暂停/.test(els.taskitems.children[0].children[0].textContent),
+    'the paused marker must live on the collapsed line, not only in the row title');
   hostMessage({ type: 'schedules', items: [] });
 });
 
