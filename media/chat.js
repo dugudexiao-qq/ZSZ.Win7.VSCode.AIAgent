@@ -404,10 +404,72 @@
 
   /* ---- 已排定的定时任务清单（v1.13.2）----
    * 宿主线程把排了什么、下次几点跑格式化好发过来；这里只负责摆出来。
-   * 折叠状态留在前端：用户收起后不该每次 state 刷新又弹开。 */
+   * 折叠状态留在前端：用户收起后不该每次 state 刷新又弹开。
+   * v1.14.2：倒计时不再吃宿主推送时的快照，主线每秒按本地时钟重算，
+   * 面板开着 "还有 3 分" 就会真的走到 "还有 2 分"。 */
   var schedExpanded = false;
   var schedJobs = [];
   var autoJobs = [];
+  var schedTickTimer = 0;
+  var schedTickAt = 0;
+
+  /* 与宿主 scheduler.humanizeGap 同一口径（天/小时/分钟/秒），这样每秒重算
+   * 和推送时的文案不会一会儿一个样。 */
+  function humanizeGap(ms) {
+    var total = Math.max(0, Math.round(ms / 1000));
+    var days = Math.floor(total / 86400);
+    var hours = Math.floor((total % 86400) / 3600);
+    var mins = Math.floor((total % 3600) / 60);
+    if (days > 0) { return days + ' 天' + (hours ? ' ' + hours + ' 小时' : ''); }
+    if (hours > 0) { return hours + ' 小时' + (mins ? ' ' + mins + ' 分' : ''); }
+    if (mins > 0) { return mins + ' 分钟'; }
+    return Math.max(1, total) + ' 秒';
+  }
+
+  function gapText(at, now) {
+    if (!at) { return '（已到期）'; }
+    return at > now ? '（还有 ' + humanizeGap(at - now) + '）' : '（已到期）';
+  }
+
+  /* 面板开着、超过该时刻任务还没被宿主执行（页面在后台、定时器被节流），
+   * 就顺手向宿主确认一次，免得一直显示「已到期」却什么都不发生。 */
+  function schedDueRefresh(now) {
+    if (!schedJobs.length) { return; }
+    var due = schedJobs.some(function (j) { return j.at && !j.disabled && j.at <= now; });
+    if (!due) { return; }
+    if (now - schedTickAt < 5000) { return; }
+    schedTickAt = now;
+    vscode.postMessage({ type: 'scheduleRefresh' });
+  }
+
+  /* 只改文字，不重建 DOM：整块重绘会打断用户正在按的方向键，也会让悬停的
+   * 那一行闪一下。 */
+  function repaintSchedules() {
+    if (!schedJobs.length) { return; }
+    var now = Date.now();
+    schedJobs.forEach(function (job) {
+      var gap = gapText(job.at, now);
+      if (gap === job.gap) { return; }
+      var grew = gap.length > job.gap.length;
+      job.gap = gap;
+      if (job.gapEl) { job.gapEl.textContent = gap; }
+      /* 「1 小时 → 59 分钟」变化时字宽可能变，把列宽顶到出现过的最大值，
+       * 免得每换一档把后面的文字左右推一下。 */
+      if (job.gapEl && grew) { job.gapEl.style.minWidth = gap.length + 'ch'; }
+    });
+    renderSchedHead();
+    schedDueRefresh(now);
+  }
+
+  function stopSchedTick() {
+    if (schedTickTimer) { clearInterval(schedTickTimer); schedTickTimer = 0; }
+  }
+
+  function startSchedTick() {
+    if (!schedJobs.length) { stopSchedTick(); return; }
+    if (schedTickTimer) { return; }
+    schedTickTimer = setInterval(repaintSchedules, 1000);
+  }
 
   /* 清单里的小按钮：与整行的「打开管理」分开，点击不冒泡到行。 */
   function schedAction(label, title, handler) {
@@ -428,16 +490,12 @@
     if (!schedList) { return; }
     if (!schedJobs.length) {
       schedList.hidden = true;
+      schedJobs = [];
+      stopSchedTick();
       return;
     }
     schedList.hidden = false;
     schedCount.textContent = '定时任务 ' + schedJobs.length;
-    /* 折叠时也要能一眼看到最早那条什么时候跑，否则「定时任务 3」没有信息量。 */
-    var first = schedJobs[0];
-    schedNext.textContent = (first.disabled ? '已暂停 · ' : '') + first.when + first.gap;
-    schedList.title = schedJobs.map(function (j) {
-      return (j.disabled ? '[已暂停] ' : '') + j.when + j.gap + ' · ' + j.repeat + ' · ' + j.text;
-    }).join('\n');
 
     schedItems.innerHTML = '';
     schedJobs.forEach(function (job, index) {
@@ -450,8 +508,17 @@
       info.className = 'sched-row-info';
       var when = document.createElement('span');
       when.className = 'sched-row-when';
-      when.textContent = job.when + job.gap + ' · ' + job.repeat +
-        (job.disabled ? ' · 已暂停' : '');
+      /* 「今天 02:00」只在整分时变，倒计时每秒都可能变：拆成两段，
+       * 每秒那次只重写 gapEl，不碰整行。 */
+      var whenEl = document.createElement('span');
+      whenEl.textContent = job.when + ' · ' + job.repeat + (job.disabled ? ' · 已暂停' : '');
+      var gapEl = document.createElement('span');
+      gapEl.className = 'sched-row-gap';
+      gapEl.textContent = job.gap;
+      job.whenEl = whenEl;
+      job.gapEl = gapEl;
+      when.appendChild(whenEl);
+      when.appendChild(gapEl);
       var text = document.createElement('span');
       text.className = 'sched-row-text';
       text.textContent = job.short || job.text;
@@ -477,9 +544,23 @@
       });
       schedItems.appendChild(row);
     });
+    renderSchedHead();
     schedItems.hidden = !schedExpanded;
     schedHead.setAttribute('aria-expanded', schedExpanded ? 'true' : 'false');
+    startSchedTick();
   }
+
+  /* 折叠时也要能一眼看到最早那条什么时候跑；它的倒计时同样要跟着走秒，
+   * 所以单独抽出来，每秒重算那一次也调它。 */
+  function renderSchedHead() {
+    if (!schedNext || !schedJobs.length) { return; }
+    var first = schedJobs[0];
+    schedNext.textContent = (first.disabled ? '已暂停 · ' : '') + first.when + first.gap;
+    schedList.title = schedJobs.map(function (j) {
+      return (j.disabled ? '[已暂停] ' : '') + j.when + j.gap + ' · ' + j.repeat + ' · ' + j.text;
+    }).join('\n');
+  }
+
 
   /* 到点却赶上主任务还在跑：这一块平时隐藏，出现时默认展开。用户可以直接
    * 在这里撤销或调整顺序，不必等当前回复跑完。 */
@@ -1211,8 +1292,17 @@
       schedItems.hidden = !schedExpanded;
       schedList.className = 'schedlist' + (schedExpanded ? ' open' : '');
       schedHead.setAttribute('aria-expanded', schedExpanded ? 'true' : 'false');
+      /* 展开/收起会改变 DOM 高度，倒计时先对齐一次，不必等下一秒。 */
+      repaintSchedules();
     });
   }
+  /* 页面被切到后台时浏览器会节流 setInterval，回来第一件事就是对一次时间，
+   * 否则会先显示一个过期的「还有 3 秒」再跳。
+   * 注意：老 Electron 上没有 document.hidden（undefined 恒假），写成
+   * !document.hidden 的话每次 visibilitychange 都会白刷一次。 */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden === false) { repaintSchedules(); }
+  });
   if (flagWrite) {
     flagWrite.addEventListener('click', function () { vscode.postMessage({ type: 'writeMode' }); });
   }
