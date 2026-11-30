@@ -1215,7 +1215,24 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('permission buttons are merged into three, and writable means authorised', function () {
+    await test('README badges are PNG: Win7 cannot render remote SVG images', function () {
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+    const badges = [...readme.matchAll(/https:\/\/img\.shields\.io\/badge\/[^)\s]+/g)].map(function (m) { return m[0]; });
+    assert.ok(badges.length >= 1, 'README should keep its version badge');
+    badges.forEach(function (url) {
+      /* shields.io 只有"路径末尾 .png"才是位图；?format=png 实测仍返回 SVG。 */
+      assert.ok(/\.png$/.test(url),
+        'badge must end in .png (a query parameter does not switch the format): ' + url);
+      assert.ok(url.indexOf('format=png') === -1,
+        'the ?format=png query is a no-op on shields.io and hides the real problem: ' + url);
+    });
+    const manifest = require('../package.json');
+    assert.strictEqual(manifest.icon, 'media/icon.png', 'the marketplace icon must stay a bitmap');
+    const png = fs.readFileSync(path.join(__dirname, '..', 'media', 'icon.png')).slice(0, 8).toString('hex');
+    assert.strictEqual(png, '89504e470d0a1a0a', 'icon.png must really be a PNG');
+  });
+
+  await test('permission buttons are merged into three, and writable means authorised', function () {
     const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
     const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
     const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
