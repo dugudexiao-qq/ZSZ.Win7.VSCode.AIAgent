@@ -876,8 +876,15 @@
     if (taskTickTimer) { clearInterval(taskTickTimer); taskTickTimer = 0; }
   }
 
+  /* v1.15.2：没有任务、或页面被切到后台时，这个 1 秒计时器不该继续跑。
+   * 老机器上常开面板时它是唯一常驻的唤醒源，很便宜但没必要——后台的
+   * 倒计时反正看不见，回到前台会立刻对齐一次。 */
+  function pageVisible() {
+    return typeof document === 'undefined' || document.hidden !== true;
+  }
+
   function startTaskTick() {
-    if (!taskRows.length) { stopTaskTick(); return; }
+    if (!taskRows.length || !pageVisible()) { stopTaskTick(); return; }
     if (taskTickTimer) { return; }
     taskTickTimer = setInterval(paintTaskClocks, 1000);
   }
@@ -1511,7 +1518,14 @@
    * 注意：老 Electron 上没有 document.hidden（undefined 恒假），写成
    * !document.hidden 的话每次 visibilitychange 都会白刷一次。 */
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden === false) { paintTaskClocks(); }
+    if (document.hidden === true) {
+      /* 切到后台：停掉倒计时，别让它在看不见的地方每秒醒一次。 */
+      stopTaskTick();
+      return;
+    }
+    /* 回到前台：先对齐一次时间（后台可能被节流很久），再按需重新起表。 */
+    paintTaskClocks();
+    startTaskTick();
   });
   if (flagWrite) {
     flagWrite.addEventListener('click', function () { vscode.postMessage({ type: 'writeMode' }); });

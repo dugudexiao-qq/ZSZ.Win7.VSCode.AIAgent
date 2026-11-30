@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.15.1",
+  "version": "1.15.2",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -313,6 +313,11 @@
           ],
           "default": "off",
           "description": "计划模式（默认关闭）：开启后 Agent 先说清楚要改哪些文件、改成什么，再动手；写文件前会先交一份改动申请。选择「计划内只读」时本轮完全不写文件。可在聊天面板菜单或命令面板切换。"
+        },
+        "win7Agent.prewarmFileIndex": {
+          "type": "boolean",
+          "default": true,
+          "description": "面板打开后预热 @ 引用的文件索引（默认开启）。关闭后，只有你第一次打 @ 时才扫描工作区——超大仓库里可以省下打开面板时的一次目录遍历，代价是首次打 @ 要等一下。"
         },
         "win7Agent.maxSubtasksPerRun": {
           "type": "number",

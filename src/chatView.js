@@ -23,6 +23,9 @@ const REPLAY_MAX_CHARS = 4000;
  * 拖动时面板交出完整 id 序列，宿主按新位置把两边的号一起重编。 */
 const NET_SEQ_BASE = 100000;
 
+/* 面板挂载后多久预热 @ 文件索引（v1.15.2）。0 = 不预热。 */
+const INDEX_PREWARM_DELAY_MS = 800;
+
 function makeNonce() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let text = '';
@@ -69,6 +72,17 @@ class ChatViewProvider {
      * 前端那条队列是「用户手动打的字」，两者互不干扰。落盘是为了让用户在
      * 面板里撤销/调顺序，重载窗口后待执行任务也不会凭空消失。 */
     this._autoPending = runtime.getPendingRuns();
+    /* v1.15.2：@ 索引的预热时机。默认挂载后 800ms 空闲预热；用户可以在设置里
+     * 关掉（win7Agent.prewarmFileIndex=false），关掉后只有第一次打 @ 才扫。 */
+    this._indexWarmTimer = null;
+    this._prewarmIndex = (function () {
+      try {
+        const cfg = vscode.workspace.getConfiguration('win7Agent');
+        return cfg.get('prewarmFileIndex') !== false;
+      } catch (e) { return true; }
+    })();
+    /* 面板首次可见时把设置体检提前叫醒（见 extension.js）。 */
+    this._onFirstVisible = null;
     this._autoDrainTimer = null;
     this._lastAnswer = '';
     /* @ 引用的文件清单：自己遍历工作区（不依赖搜索索引），带 60s 缓存。
@@ -254,9 +268,22 @@ class ChatViewProvider {
     this.postSchedules();
     this.postAutoQueue();
 
-    /* 面板一出现就在后台把文件索引跑起来，用户第一次打 @ 时不用等遍历。
-     * 失败无所谓：真打 @ 时会重来一次并把原因显示出来。 */
-    this._mentionIndex.collect().catch(function () {});
+    /* v1.15.2：文件索引不再在挂载瞬间就扫全工作区。大仓库里这是一次完整
+     * 目录遍历（打开就卡一下的主因之一），而绝大多数会话根本不会用 @。
+     * 改成面板空闲后预热：先让首屏画完，再在 800ms 的静默期里扫。用户第一次
+     * 打 @ 时若还没扫完，_sendMentionFiles 会自己 await 同一份缓存，不会重复扫。 */
+    if (typeof this._onFirstVisible === 'function') {
+      const cb = this._onFirstVisible;
+      this._onFirstVisible = null;
+      setTimeout(cb, 0);
+    }
+    if (this._prewarmIndex) {
+      const self = this;
+      this._indexWarmTimer = setTimeout(function () {
+        self._indexWarmTimer = null;
+        self._mentionIndex.collect().catch(function () {});
+      }, INDEX_PREWARM_DELAY_MS);
+    }
   }
 
   /* 换工作区/加文件夹后清单要重算，否则新目录里的文件一直 @ 不到。 */
@@ -1233,6 +1260,7 @@ class ChatViewProvider {
   }
 
   dispose() {
+    if (this._indexWarmTimer) { clearTimeout(this._indexWarmTimer); this._indexWarmTimer = null; }
     if (this._autoDrainTimer) { clearTimeout(this._autoDrainTimer); this._autoDrainTimer = null; }
     if (this._cts) { this._cts.cancel(); this._cts.dispose(); }
   }

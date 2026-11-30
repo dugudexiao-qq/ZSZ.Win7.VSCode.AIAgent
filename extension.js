@@ -28,6 +28,12 @@ const CONTEXT_ADVISORY_KEY = 'win7Agent.contextAdvisory';
  * 等手停下来再判断，而且同一时间只允许一个提醒在飞。 */
 const CONTEXT_ADVISORY_DELAY_MS = 1200;
 let contextAdvisoryTimer = null;
+/* v1.15.2：设置体检不再占启动路径。staleCheckStarter 让「面板首次可见」
+ * 能把它提前叫醒，staleCheckStarted 保证只跑一次。 */
+let staleCheckTimer = null;
+let staleCheckStarted = false;
+let staleCheckStarter = null;
+const STALE_CHECK_DELAY_MS = 2500;
 let contextAdvisoryBusy = false;
 const EXT_ID = manifest.publisher + '.' + manifest.name;
 let provider = null;
@@ -159,6 +165,10 @@ function activate(context) {
   /* 面板上拖动/上下移动定时任务后，执行顺序变了：重新安排那个唯一的计时器，
    * 否则下一次唤醒仍按旧顺序算（armSchedules 必须由 extension 持有）。 */
   provider._onSchedulesChanged = function () { armSchedules(); };
+  /* 面板首次画完就把设置体检叫醒（见下面的 startStaleCheck）：用户刚打开
+   * 就在用，这时候读几个 settings.json 不碍事；纯后台时按 2.5s 兜底。
+   * 注意 provider 在上面才创建，这里必须在创建之后挂钩。 */
+  provider._onFirstVisible = function () { if (staleCheckStarter) { staleCheckStarter(); } };
   function refresh() { return provider.postState(); }
 
   /* ---- 上下文预算：改设置时提醒一次 ----
@@ -502,8 +512,30 @@ function activate(context) {
 
   /* 设置体检：同一个扩展 ID 装过多个版本、或曾经装过同名增强版时，旧版的键会
    * 一直躺在 settings.json 里；更隐蔽的是旧版内置默认值被写进用户设置，长期压住
-   * 新版默认值。启动时查一次，只在发现新情况时提醒一次（按版本记，不反复打扰）。 */
-  checkStaleSettings(context);
+   * 新版默认值。只在发现新情况时提醒一次（按版本记，不反复打扰）。
+   *
+   * v1.15.2：不再在 activate 里同步做。它要读三四个 settings.json 并解析 JSON，
+   * 是启动路径上少数"完全不必现在做"的工作。推迟到面板首次可见之后，并且只在
+   * 空闲时跑——用户感觉不到，结果一样。 */
+  const startStaleCheck = function () {
+    if (staleCheckStarted) { return; }
+    staleCheckStarted = true;
+    checkStaleSettings(context);
+  };
+  staleCheckStarter = startStaleCheck;
+  if (vscode.window.state && vscode.window.state.visible === false) {
+    /* 窗口在后台（比如从命令行拉起后没切过来）：等真正显示出来再查。 */
+    const showSub = vscode.window.onDidChangeWindowState(function (s) {
+      if (s && s.focused) { showSub.dispose(); startStaleCheck(); }
+    });
+    context.subscriptions.push(showSub);
+  } else {
+    /* 已经可见：等面板先画完（首次挂载那一下最贵），再让体检去读盘。 */
+    staleCheckTimer = setTimeout(function () {
+      staleCheckTimer = null;
+      startStaleCheck();
+    }, STALE_CHECK_DELAY_MS);
+  }
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
