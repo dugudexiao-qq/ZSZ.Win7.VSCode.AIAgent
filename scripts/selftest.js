@@ -995,8 +995,19 @@ try {
     assert.ok(!/'flag on'|'flag warn'/.test(chatJs), 'runtime flags must not be colour-coded by state');
 
     /* 顶部徽章显示模型名，而不是无意义的 key ok。 */
-    assert.ok(/keyState\.textContent = modelName \|\| '未指定模型'/.test(chatJs),
-      'header badge must show the active model name');
+    /* 顶部徽章：模型名 + Key 状态（v1.15.4）。以前只写模型名，
+     * 输了 Key 也看不出存没存上，用户以为没保存。 */
+    assert.ok(/keyWord/.test(chatJs) && /Key 已配置/.test(chatJs),
+      'header badge must say whether a key is stored, not just the model name');
+    assert.ok(/msg\.keyHint/.test(chatJs),
+      'the badge tooltip must carry the key fingerprint so the user can tell which key was stored');
+    const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+    assert.ok(/function apiKeyFingerprint/.test(runtimeSrc), 'runtime must expose the fingerprint helper');
+    /* 指纹的实现不变量：只露头 4 + 尾 4，中间永不出现在提示里。 */
+    const fpSrc = (runtimeSrc.match(/function apiKeyFingerprint[\s\S]*?\n}/) || [''])[0];
+    assert.ok(/slice\(0, 4\)/.test(fpSrc) && /slice\(-4\)/.test(fpSrc),
+      'the fingerprint must be built from the head and tail only');
+    assert.ok(!/slice\(4, -4\)/.test(fpSrc), 'the middle of the key must never be rendered');
     assert.ok(!/'key ok'/.test(chatJs), 'the old "key ok" label must be gone');
   });
 

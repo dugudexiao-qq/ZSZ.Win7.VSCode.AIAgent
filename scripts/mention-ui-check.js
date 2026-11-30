@@ -729,6 +729,25 @@ async function round(kind, text, queuedText) {
 
 /* ---- v1.15.0 任务队列：待发送与定时任务在同一张清单里 ---- */
 
+/* ---- v1.15.4 输了 Key 却"存上了又像是没存" ---- */
+
+check('the header badge says whether a key is stored, and never leaks the key itself', function () {
+  hostMessage({ type: 'state', model: 'qwen-test', baseUrl: 'http://127.0.0.1:8080/v1',
+    hasKey: true, keyHint: 'sk-1…cdef（19 字符）', localEndpoint: false, sessions: [], activeId: '' });
+  const badge = els.keystate;
+  assert.ok(/Key 已配置/.test(badge.textContent), 'the badge must state that a key is stored: ' + badge.textContent);
+  assert.ok(/qwen-test/.test(badge.textContent), 'the model name must still be visible');
+  assert.ok(/sk-1…cdef/.test(badge.title), 'the tooltip must carry the fingerprint: ' + badge.title);
+
+  hostMessage({ type: 'state', model: 'qwen-test', baseUrl: 'http://127.0.0.1:8080/v1',
+    hasKey: false, keyHint: '', localEndpoint: false, sessions: [], activeId: '' });
+  assert.ok(/未配置 Key/.test(badge.textContent), 'without a key the badge must say so: ' + badge.textContent);
+
+  hostMessage({ type: 'state', model: 'local', baseUrl: 'http://127.0.0.1:8080/v1',
+    hasKey: false, keyHint: '', localEndpoint: true, sessions: [], activeId: '' });
+  assert.ok(/本地端点/.test(badge.textContent), 'a local endpoint needs no key: ' + badge.textContent);
+});
+
 check('the task queue is hidden when there is nothing to run', function () {
   hostMessage({ type: 'schedules', items: [] });
   assert.strictEqual(els.tasklist.hidden, true, 'an empty queue must not take panel space');

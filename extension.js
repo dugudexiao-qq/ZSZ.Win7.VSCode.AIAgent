@@ -761,14 +761,22 @@ function activate(context) {
         password: true
       });
       if (key === undefined) { return; }
-      const trimmed = key.trim();
-      if (!trimmed) { return; }
-      const persisted = await runtime.setApiKey(trimmed);
+      /* v1.15.4：先校验字符集再保存。中文标点 / 全角空格 / 换行会让 HTTP
+       * 请求根本发不出去，而用户看到的是"模型访问不了"，很难联想到 key。
+       * 另外把保存后的指纹回显出来，至少能确认"存的是不是这一把"。 */
+      const check = runtime.validateApiKey(key);
+      if (!check.ok) {
+        vscode.window.showErrorMessage(APP + ': 这个 key 存不了——' + check.reason);
+        return;
+      }
+      const persisted = await runtime.setApiKey(check.cleaned);
       await refresh();
+      const fp = runtime.apiKeyFingerprint(check.cleaned);
       vscode.window.showInformationMessage(
-        persisted
-          ? APP + ': API key 已保存到 SecretStorage。'
-          : APP + ': SecretStorage 不可用，key 仅在本次会话中保存在内存。'
+        (persisted
+          ? APP + ': API key 已保存到 SecretStorage：' + fp
+          : APP + ': SecretStorage 不可用，key 仅在本次会话中保存在内存：' + fp) +
+        '（面板右上角会显示「已配置」）'
       );
     })
   );
