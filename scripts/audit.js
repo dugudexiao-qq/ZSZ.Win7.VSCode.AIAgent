@@ -1218,7 +1218,25 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('push-all: reports both ends and compares trees, not SHAs', function () {
+    await test('startup: the heavy bits are deferred, not run inside activate', function () {
+    const ext = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+    assert.ok(!/^  checkStaleSettings\(context\);$/m.test(ext),
+      'the settings audit must not run synchronously in activate (it reads 3-4 settings.json files)');
+    assert.ok(/STALE_CHECK_DELAY_MS/.test(ext) && /startStaleCheck/.test(ext),
+      'it must be scheduled instead, and only once');
+    assert.ok(/_onFirstVisible/.test(ext),
+      'the first visible panel should wake the audit early rather than wait blind');
+    const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+    assert.ok(/INDEX_PREWARM_DELAY_MS/.test(cv) && /_prewarmIndex/.test(cv),
+      'the @ file index must be prewarmed on idle, not inside _attach');
+    assert.ok(/prewarmFileIndex/.test(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')),
+      'the prewarm must be switchable off for huge repositories');
+    const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+    assert.ok(/function pageVisible\(/.test(chat) && /document\.hidden === true\) \{\s*\/\*/,
+      'the 1s countdown timer must stop while the panel is in the background');
+  });
+
+  await test('push-all: reports both ends and compares trees, not SHAs', function () {
     const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'push-all.js'), 'utf8');
     assert.ok(/push-github-api\.js/.test(src), 'the fallback must reuse the API pusher');
     assert.ok(/remoteGhTree === localTree/.test(src),
