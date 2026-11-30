@@ -629,47 +629,6 @@ function activate(context) {
     })
   );
 
-  /* ---- write confirmation: user-facing switch for confirmWrite ---- */
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('win7Agent.toggleWriteConfirm', async function () {
-      const enabled = runtime.isWriteConfirm();
-      if (enabled) {
-        const answer = await vscode.window.showWarningMessage(
-          '关闭"写入确认"后，Agent 新建/改写文件（createFile / saveText / 插入）将不再弹窗、直接写入。' +
-          '写入模式本身仍须开启，且只能写工作区内路径。请只在可信模型下关闭。确定关闭确认吗？',
-          { modal: true },
-          '关闭确认',
-          '保持开启'
-        );
-        if (answer !== '关闭确认') { return; }
-      } else {
-        const answer = await vscode.window.showInformationMessage(
-          '当前"写入确认"已关闭（写入直接生效）。要重新开启逐条确认吗？',
-          { modal: true },
-          '开启确认'
-        );
-        if (answer !== '开启确认') { return; }
-      }
-      try {
-        const nowOn = await runtime.setWriteConfirm(!enabled);
-        await refresh();
-        runtime.log('write confirmation -> ' + (nowOn ? 'ON' : 'OFF'));
-        const extra = (!nowOn && runtime.getConfig().constraints.requireToolApproval)
-          ? ' 注意：「每次工具调用都确认」仍开启，写入仍会先弹工具审批。'
-          : (!nowOn ? ' 如仍弹窗，请检查工作区设置是否覆盖，或是否开着「每次工具调用都确认」。' : '');
-        vscode.window.showInformationMessage(
-          APP + (nowOn ? ': 写入确认已开启（每次写入前会弹窗）。'
-                       : ': 写入确认已关闭，写入将直接生效，请注意安全。' + extra)
-        );
-      } catch (e) {
-        const msg = e && e.message ? e.message : String(e);
-        runtime.log('failed to toggle write confirmation: ' + msg);
-        vscode.window.showErrorMessage(APP + ': 切换写入确认失败（' + msg + '），请手动编辑 settings.json。');
-      }
-    })
-  );
-
   /* ---- subtask mode: delegate independent work to bounded sub-agents ---- */
 
   context.subscriptions.push(

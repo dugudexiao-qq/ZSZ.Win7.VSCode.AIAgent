@@ -373,12 +373,11 @@ async function main() {
   const ext = require('../extension');
   await ext.activate(context);
 
-  assert.strictEqual(Object.keys(commands).length, 26, 'all 26 commands must be registered');
+  assert.strictEqual(Object.keys(commands).length, 25, 'all 25 commands must be registered');
   assert.ok(commands['win7Agent.checkUpdate'], 'the update-check command must be registered');
   assert.ok(registeredProvider, 'webview provider must be registered');
   assert.ok(commands['win7Agent.toggleWriteMode'], 'write-mode toggle must be registered');
   assert.ok(commands['win7Agent.toggleShellConfirm'], 'shell-confirmation toggle must be registered');
-  assert.ok(commands['win7Agent.toggleWriteConfirm'], 'write-confirmation toggle must be registered');
   assert.ok(commands['win7Agent.openChatPanel'], 'editor panel command must be registered');
   assert.ok(commands['win7Agent.toggleSubtaskMode'], 'subtask-mode toggle must be registered');
   ['win7Agent.showChanges', 'win7Agent.showChangeDiff', 'win7Agent.clearChanges', 'win7Agent.toggleChangeTracking'].forEach(function (id) {
@@ -425,7 +424,8 @@ async function main() {
   assert.strictEqual(config.constraints.readOnly, true);
   assert.strictEqual(config.constraints.allowShell, true, 'shell must be ON by default');
   assert.strictEqual(config.constraints.confirmShell, true);
-  assert.strictEqual(config.constraints.confirmWrite, true, 'write confirmation defaults ON');
+  assert.strictEqual(config.constraints.confirmWrite, false,
+    'v1.15.3: writes go straight through once write mode is on');
   assert.strictEqual(config.subtaskMode, false, 'subtask mode defaults OFF');
   assert.strictEqual(config.constraints.deniedTools.indexOf('runCommand'), -1);
   assert.strictEqual(config.constraints.allowedShellCommands.length, 0, 'default shell whitelist must be empty = allow any command');
@@ -516,7 +516,7 @@ async function main() {
   assert.ok(/markdown\.js/.test(view.webview.html), 'markdown renderer must be injected into the webview');
   assert.ok(/ZSZ\.Win7\.VSCode\.AIAgent/.test(view.webview.html), 'new app name must be in the webview');
   ['id="rules"', 'id="progress"', 'id="messages"', 'id="importbtn"', 'id="exportbtn"',
-    'id="menuToggle"', 'id="menu"', 'id="flagWrite"', 'id="flagWriteConfirm"', 'id="flagShellConfirm"', 'id="flagSubtask"',
+    'id="menuToggle"', 'id="menu"', 'id="flagPerm"', 'id="flagConfirm"', 'id="flagSubtask"',
     'id="sessionBtn"', 'id="sessionMenu"', 'id="keybtn"', 'id="clear"',
     'id="queue"', 'id="panelbtn"', 'id="endpoint"', 'id="settings"'].forEach(function (id) {
     assert.ok(view.webview.html.indexOf(id) !== -1, 'webview must contain ' + id);
@@ -758,8 +758,7 @@ async function main() {
   console.log('  PASS  createFile tool is implemented, gated, and discoverable in the prompt');
 
   assert.ok(/emitAwaiting/.test(agentJs), 'agent must emit an awaiting signal before confirmation dialogs');
-  assert.ok(/confirmWriteAction/.test(agentJs) && /isWriteConfirm/.test(agentJs),
-    'write tools must go through the confirmWrite switch');
+  assert.ok(!/confirmWriteAction/.test(agentJs), 'v1.15.3: no per-write modal; plan mode replaced it');
   assert.ok(/showWarningMessage/.test(agentJs) && /case 'awaiting'/.test(chatJs),
     'confirmation dialogs and their yellow awaiting signal must remain');
   assert.ok(/case 'awaiting'/.test(chatJs) && /ptext awaiting/.test(chatJs), 'webview must render awaiting text in yellow');
@@ -1271,15 +1270,13 @@ async function main() {
   fsmod.rmSync(tmpRoot, { recursive: true, force: true });
   console.log('  PASS  createFile writes new files with parent dirs, blocks overwrite unless asked');
 
-  /* THE REPORTED BUG: with confirmWrite=false, writing a .py file must NOT pop
+  /* v1.15.3：写入确认已取消，下面这条退化成「可写就直接写、零弹窗」的回归。
+   * 原来的 BUG: with confirmWrite=false, writing a .py file must NOT pop
    * any dialog. 1.0.0/1.1.0 hard-coded the modal and had no switch at all. */
   const tmpRoot2 = fsmod.mkdtempSync(path.join(os.tmpdir(), 'zsz-write-noconfirm-'));
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: tmpRoot2 } }];
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   const noConfirmCfg = runtime.getConfig();
-  assert.strictEqual(noConfirmCfg.constraints.confirmWrite, false);
-  assert.strictEqual(require('../src/agent').isWriteConfirm(noConfirmCfg), false);
   let awaitingDuringWrite = 0;
   const noConfirmCtx = { token: { isCancellationRequested: false }, emit: function (e) {
     if (e && e.type === 'awaiting') { awaitingDuringWrite++; }
@@ -1288,17 +1285,16 @@ async function main() {
   // the write would fail — so success here proves there was no dialog.
   nextConfirmAnswer = undefined;
   const pyMade = await runTool({ tool: 'createFile', args: { path: 'nested/write_no_confirm.py', text: 'print(1)\n' } }, noConfirmCfg, noConfirmCtx);
-  assert.ok(/^Created file/.test(pyMade), 'write with confirmWrite=false must succeed without a dialog: ' + pyMade);
+  assert.ok(/^Created file/.test(pyMade), 'a write must succeed without any dialog: ' + pyMade);
   assert.strictEqual(fsmod.readFileSync(path.join(tmpRoot2, 'nested', 'write_no_confirm.py'), 'utf8'), 'print(1)\n');
   assert.strictEqual(awaitingDuringWrite, 0, 'no yellow awaiting signal when write confirmation is off');
   const pySaved = await runTool({ tool: 'saveText', args: { path: 'nested/write_no_confirm.py', text: 'print(2)\n' } }, noConfirmCfg, noConfirmCtx);
   assert.ok(/^Wrote /.test(pySaved), 'saveText must also skip the modal: ' + pySaved);
   assert.strictEqual(awaitingDuringWrite, 0, 'saveText must not signal awaiting either');
-  await runtime.setWriteConfirm(true); // restore for later checks
   await runtime.setWriteMode(false);
   vscodeStub.workspace.workspaceFolders = savedFolders;
   fsmod.rmSync(tmpRoot2, { recursive: true, force: true });
-  console.log('  PASS  .py write (createFile/saveText) runs with zero dialogs when confirmWrite=false');
+  console.log('  PASS  .py write (createFile/saveText) runs with zero dialogs');
 
   /* Edge cases reported as "untested" after the manual run:
    * 1. saveText into a missing folder
@@ -1308,7 +1304,6 @@ async function main() {
   const savedForEdges = vscodeStub.workspace.workspaceFolders;
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: tmpEdges } }];
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   const edgeCfg = runtime.getConfig();
   const edgeEvents = [];
   const edgeCtx = {
@@ -1382,7 +1377,6 @@ async function main() {
   vscodeStub.window.activeTextEditor = savedEditor;
   console.log('  PASS  insertText writes into the active editor');
 
-  await runtime.setWriteConfirm(true);
   await runtime.setWriteMode(false);
   vscodeStub.workspace.workspaceFolders = savedForEdges;
   fsmod.rmSync(tmpEdges, { recursive: true, force: true });
@@ -1440,7 +1434,6 @@ async function main() {
   const savedLessonRounds = settings['win7Agent.maxToolRounds'];
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: lessonRoot } }];
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   settings['win7Agent.maxToolRounds'] = 8;
   await runtime.clearLessons();
   assert.strictEqual(runtime.getLessons().length, 0, 'lessons start empty');
@@ -1499,7 +1492,6 @@ async function main() {
   assert.strictEqual(runtime.getLessons().length, 0);
   assert.ok(runtime.getEffectivePrompt().indexOf('## 经验教训') === -1, 'deleting a lesson removes it from the prompt');
 
-  await runtime.setWriteConfirm(true);
   await runtime.setWriteMode(false);
   settings['win7Agent.maxToolRounds'] = savedLessonRounds;
   vscodeStub.workspace.workspaceFolders = savedForLesson;
@@ -1551,7 +1543,6 @@ async function main() {
   const savedForCheck = vscodeStub.workspace.workspaceFolders;
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: checkRoot } }];
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   events.length = 0;
   scriptedResponses.length = 0;
   scriptedResponses.push('{"tool":"createFile","args":{"path":"out/report.txt","text":"hello zsz"}}');
@@ -1567,7 +1558,6 @@ async function main() {
   assert.ok(/case 'check'/.test(chatJs) && /function addCheck\(/.test(chatJs), 'webview must render the check card');
   assert.ok(/lastCheck && lastCheck\.level === 'fail'/.test(chatJs), 'a failed check must suppress the "已完成" flag');
   assert.ok(/\.msg\.check/.test(chatCss) && /chk-tag-fail/.test(chatCss), 'check card styling must exist');
-  await runtime.setWriteConfirm(true);
   await runtime.setWriteMode(false);
   vscodeStub.workspace.workspaceFolders = savedForCheck;
   fsmod.rmSync(checkRoot, { recursive: true, force: true });
@@ -1799,7 +1789,6 @@ async function main() {
   const savedFoldersForSched = vscodeStub.workspace.workspaceFolders;
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: schedRoot } }];
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(true);
   scriptedResponses.length = 0;
   scriptedResponses.push('{"tool":"createFile","args":{"path":"night.txt","text":"夜里写好的"}}');
   scriptedResponses.push('夜里这一趟写完了。');
@@ -1822,11 +1811,14 @@ async function main() {
   assert.strictEqual(events.filter(function (e) { return e.type === 'error'; }).length, 0,
     'an unattended write must not fail');
 
-  /* 关掉无人值守：定时任务就该像手动那一轮一样弹窗等确认，没人点就超时不动。 */
+  /* 关掉无人值守：定时任务就该像手动那一轮一样弹窗等确认，没人点就超时不动。
+   * v1.15.3 起写入不再单独确认，所以这里改用「命令确认」验证同一条路径——
+   * 无人值守要覆盖的是所有确认弹窗，不只是写入那一种。 */
   settings['win7Agent.scheduledUnattended'] = false;
   settings['win7Agent.confirmTimeoutMs'] = 300;
+  settings['win7Agent.constraints.allowShell'] = true;
   scriptedResponses.length = 0;
-  scriptedResponses.push('{"tool":"createFile","args":{"path":"guarded.txt","text":"不该被写"}}');
+  scriptedResponses.push('{"tool":"runCommand","args":{"shell":"powershell","command":"echo guarded"}}');
   scriptedResponses.push('没等到确认，先停。');
   events.length = 0;
   neverResolveWarning = true;
@@ -1837,13 +1829,11 @@ async function main() {
   neverResolveWarning = false;
   assert.notStrictEqual(guarded, '__HUNG__');
   assert.ok(events.some(function (e) { return e.type === 'awaiting'; }),
-    'with scheduledUnattended=false the run must still ask');
-  assert.ok(!fsmod.existsSync(path.join(schedRoot, 'guarded.txt')),
-    'the write must wait for a human when unattended mode is off');
+    'with scheduledUnattended=false the run must still ask before running a command');
+  delete settings['win7Agent.constraints.allowShell'];
   delete settings['win7Agent.scheduledUnattended'];
   delete settings['win7Agent.confirmTimeoutMs'];
 
-  await runtime.setWriteConfirm(true);
   await runtime.setWriteMode(false);
   vscodeStub.workspace.workspaceFolders = savedFoldersForSched;
   fsmod.rmSync(schedRoot, { recursive: true, force: true });
@@ -1898,7 +1888,7 @@ async function main() {
   const bundle = fsmod.readFileSync(path.join(diagRoot, diagFiles[0]), 'utf8');
   assert.ok(bundle.indexOf('诊断包') !== -1, 'the bundle must be self-describing');
   assert.ok(bundle.indexOf('v' + manifest.version) !== -1, 'the bundle must carry the extension version');
-  assert.ok(bundle.indexOf('constraints.confirmWrite') !== -1, 'scoped settings must be listed');
+  assert.ok(bundle.indexOf('constraints.readOnly') !== -1, 'scoped settings must be listed');
   assert.ok(bundle.indexOf('扩展冲突扫描') !== -1, 'the conflict scan must be included');
   vscodeStub.workspace.workspaceFolders = savedFoldersForDiag;
   fsmod.rmSync(diagRoot, { recursive: true, force: true });
@@ -1952,18 +1942,19 @@ async function main() {
   assert.ok(timeoutEvents.some(function (e) { return e && e.type === 'awaitTimeout' && /再点也不会执行/.test(e.text); }),
     'timeout notice must explain the VS Code 1.70 modal limitation');
 
-  // (b) write confirmation: createFile routes through confirmWriteAction.
+  // (b) v1.15.3：写入不再有确认弹窗——给了可写就直接落盘，
+  //     所以这里断言"不弹窗、不等、文件真的写出来了"，这正是取消它的目的。
   timeoutEvents.length = 0;
-  neverResolveWarning = true;
-  const writeTimeout = await Promise.race([
-    runTool({ tool: 'createFile', args: { path: 'should_not_exist.py', text: 'print(1)' } }, tinyCfg, timeoutCtx),
+  const writeNow = await Promise.race([
+    runTool({ tool: 'createFile', args: { path: 'written_without_asking.py', text: 'print(1)' } }, tinyCfg, timeoutCtx),
     hungGuard()
   ]);
-  neverResolveWarning = false;
-  assert.notStrictEqual(writeTimeout, '__HUNG__', 'createFile must not hang on a never-answered dialog');
-  assert.ok(/CONFIRM TIMEOUT/.test(writeTimeout), 'createFile must report a timeout: ' + writeTimeout);
-  assert.ok(!fsmod.existsSync(path.join(timeoutRoot, 'should_not_exist.py')), 'no file may be written after a timeout');
-  assert.ok(timeoutEvents.some(function (e) { return e && e.type === 'awaitTimeout'; }), 'write timeout must emit awaitTimeout');
+  assert.notStrictEqual(writeNow, '__HUNG__', 'a write must never wait on a dialog any more');
+  assert.ok(/Created file/.test(writeNow), 'the write must go straight through: ' + writeNow);
+  assert.ok(fsmod.existsSync(path.join(timeoutRoot, 'written_without_asking.py')),
+    'the file must exist: writable now means authorised');
+  assert.ok(!timeoutEvents.some(function (e) { return e && e.type === 'awaitTimeout'; }),
+    'no write-timeout notice may be emitted: there is no write confirmation any more');
 
   // (c) tool approval: runAgent's requireToolApproval branch, same bare await.
   // setEndpoint's test above left baseUrl pointing at a dead host; restore the

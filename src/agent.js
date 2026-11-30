@@ -171,39 +171,11 @@ function isSubtaskMode(config) {
   ));
 }
 
-/* Whether each write (insert/save/create) must be confirmed in a modal.
- * Mirrors confirmShell: when false, writes go straight through. Reads either
- * the top-level flag or constraints.confirmWrite for compatibility. */
-function isWriteConfirm(config) {
-  if (config && config.confirmWrite === false) { return false; }
-  if (config && config.constraints && config.constraints.confirmWrite === false) { return false; }
-  return true;
-}
-
-/* Ask for confirmation only when the switch is on. Emit the yellow awaiting
- * signal first; when the switch is off, skip both the signal and the modal.
- * A dialog nobody answers must not hang the run: it times out and is treated
- * as a rejection (with a distinct message so the model does not retry). */
-async function confirmWriteAction(config, ctx, message, modalText, button) {
-  if (!isWriteConfirm(config)) { return true; }
-  /* 定时任务：没人守着弹窗，按推荐（= 主按钮）执行，并把决定写进聊天记录。 */
-  if (isUnattended(ctx)) {
-    emitAutoApprove(ctx, message);
-    return true;
-  }
-  const waitMs = confirmTimeoutMs(config);
-  emitAwaiting(ctx && ctx.emit, message);
-  const answer = await confirmWithTimeout(
-    vscode.window.showWarningMessage(modalText, { modal: true }, button),
-    waitMs,
-    function () { emitConfirmTimeout(ctx && ctx.emit, '写入', waitMs); }
-  );
-  if (answer === CONFIRM_TIMEOUT) {
-    throw new Error('CONFIRM TIMEOUT: nobody answered the write confirmation within ' +
-      Math.round(waitMs / 1000) + ' s. This write was NOT performed. Do not retry automatically.');
-  }
-  return answer === button;
-}
+/* v1.15.3：写入确认这一层已取消。
+ * 理由：「写入：可写」本身就是一次授权，授权之后每次落盘再弹一次窗，等于把
+ * 同一件事问两遍。需要逐次把关的场合用计划模式（写前交 change 申请）——那是
+ * "先看要改什么再放行"，而不是"已经说能改了还问一遍"。
+ * 写工具现在直接执行；能不能写仍由 constraints.readOnly 和 deniedTools 把关。 */
 
 function historyLimit(config) {
   const n = Number(config && config.maxHistoryMessages);
@@ -432,11 +404,7 @@ async function insertTextTool(args, config, ctx) {
   const relPath = vscode.workspace.asRelativePath
     ? vscode.workspace.asRelativePath(editor.document.uri || editor.document.fileName)
     : (editor.document.fileName || 'active-editor');
-  const approved = await confirmWriteAction(config, ctx,
-    '等待你确认（写入确认开关）：是否向 ' + editor.document.fileName + ' 插入 ' + text.length + ' 个字符？',
-    'ZSZ.Win7.VSCode.AIAgent wants to insert ' + text.length + ' characters into ' + editor.document.fileName + '.',
-    'Insert');
-  if (!approved) { throw new Error('User rejected the write.'); }
+  /* v1.15.3：写入已授权（writeMode=可写），不再逐次弹窗。 */
   const ok = await editor.edit(function (builder) {
     builder.insert(editor.selection.end, text);
   });
@@ -464,11 +432,7 @@ async function saveTextTool(args, config, ctx) {
     throw new Error('Target directory does not exist: ' + path.dirname(loc.fullPath) +
       '. Use createFile to create this file (it creates missing parent folders), then saveText to update it.');
   }
-  const approved = await confirmWriteAction(config, ctx,
-    '等待你确认（写入确认开关）：是否写入文件 ' + loc.rel + '（' + text.length + ' 个字符）？',
-    'ZSZ.Win7.VSCode.AIAgent wants to write ' + text.length + ' characters to ' + loc.rel + '.',
-    'Write');
-  if (!approved) { throw new Error('User rejected the write.'); }
+  /* v1.15.3：写入已授权（writeMode=可写），不再逐次弹窗。 */
   /* 快照在「已批准、未写入」之间采集：拒绝的写入不留无意义快照。 */
   if (ctx && Array.isArray(ctx.snapshots)) {
     const rec = snapLib.captureBefore(loc.fullPath, loc.rel);
@@ -503,12 +467,7 @@ async function createFileTool(args, config, ctx) {
   if (exists && !overwrite) {
     throw new Error('File already exists: ' + loc.rel + '. Use saveText to update it, or set args.overwrite=true to replace it.');
   }
-  const approved = await confirmWriteAction(config, ctx,
-    '等待你确认（写入确认开关）：是否' + (exists ? '覆盖' : '新建') + '文件 ' + loc.rel + '（' + text.length + ' 个字符）？',
-    'ZSZ.Win7.VSCode.AIAgent wants to ' + (exists ? 'OVERWRITE' : 'CREATE') + ' file ' + loc.rel +
-    ' with ' + text.length + ' characters (parent folders will be created if needed).',
-    'Create');
-  if (!approved) { throw new Error('User rejected file creation.'); }
+  /* v1.15.3：写入已授权（writeMode=可写），不再逐次弹窗。 */
   if (ctx && Array.isArray(ctx.snapshots)) {
     const rec = snapLib.captureBefore(loc.fullPath, loc.rel);
     if (rec) { snapLib.record(ctx.snapshots, rec); }
@@ -1314,7 +1273,6 @@ module.exports = {
   countPlanItems,
   isShellCommandAllowed,
   isSubtaskMode,
-  isWriteConfirm,
   confirmWithTimeout,
   confirmTimeoutMs,
   CONFIRM_TIMEOUT,

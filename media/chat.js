@@ -35,11 +35,14 @@
   var attachEl = document.getElementById('attachments');
   /* 标题旁的 4 个运行开关（写入模式 / 写入确认 / 命令确认 / 子任务）。
    * 常看常切，所以常驻图标 + 悬停说明，状态变化只改图标与 class。 */
-  var flagWrite = document.getElementById('flagWrite');
-  var flagWriteConfirm = document.getElementById('flagWriteConfirm');
-  var flagShellConfirm = document.getElementById('flagShellConfirm');
+  /* v1.15.3：5 个开关并成 3 个。旧的 flagWrite/flagWriteConfirm/flagShellConfirm/
+   * flagPlan 不再存在，合并成 flagPerm（写入+计划）与 flagConfirm（两个确认）。 */
+  var flagPerm = document.getElementById('flagPerm');
+  var flagConfirm = document.getElementById('flagConfirm');
+  var permMenu = document.getElementById('permMenu');
+  var confirmMenu = document.getElementById('confirmMenu');
+  var lastPerm = { writeMode: false, planMode: 'off', shellConfirm: true };
   var flagSubtask = document.getElementById('flagSubtask');
-  var flagPlan = document.getElementById('flagPlan');
   var sessionBtn = document.getElementById('sessionBtn');
   var sessionMenu = document.getElementById('sessionMenu');
   var sessionItems = [];
@@ -1527,22 +1530,108 @@
     paintTaskClocks();
     startTaskTick();
   });
-  if (flagWrite) {
-    flagWrite.addEventListener('click', function () { vscode.postMessage({ type: 'writeMode' }); });
+  /* ---- 权限 / 确认：合并后的两个下拉（v1.15.3）----
+   * 点按钮在它下面展开一个小菜单，选项即最终状态（不是"切换"）：
+   * 用户看到「只读 / 可写 / 先计划 / 计划只读」四项，点哪个就是哪个。
+   * 菜单在面板内画，不走宿主 QuickPick——少一次往返，也不会把 VS Code
+   * 的命令面板弹到屏幕中间遮住对话。 */
+  function permMenuItem(label, hint, checked, onPick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'perm-item' + (checked ? ' checked' : '');
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-checked', checked ? 'true' : 'false');
+    var t = document.createElement('span');
+    t.className = 'perm-item-label';
+    t.textContent = (checked ? '✓ ' : '') + label;
+    b.appendChild(t);
+    if (hint) {
+      var h = document.createElement('span');
+      h.className = 'perm-item-hint';
+      h.textContent = hint;
+      b.appendChild(h);
+    }
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      closePermMenus();
+      onPick();
+    });
+    return b;
   }
-  if (flagWriteConfirm) {
-    flagWriteConfirm.addEventListener('click', function () { vscode.postMessage({ type: 'writeConfirm' }); });
+
+  function closePermMenus() {
+    if (permMenu) { permMenu.hidden = true; }
+    if (confirmMenu) { confirmMenu.hidden = true; }
+    if (flagPerm) { flagPerm.setAttribute('aria-expanded', 'false'); }
+    if (flagConfirm) { flagConfirm.setAttribute('aria-expanded', 'false'); }
   }
-  if (flagShellConfirm) {
-    flagShellConfirm.addEventListener('click', function () { vscode.postMessage({ type: 'shellConfirm' }); });
+
+  function openPermMenu() {
+    if (!permMenu) { return; }
+    var cur = !lastPerm.writeMode ? 'readonly'
+      : lastPerm.planMode === 'readOnly' ? 'plan'
+        : lastPerm.planMode === 'on' ? 'planOn'
+          : 'write';
+    permMenu.textContent = '';
+    permMenu.appendChild(permMenuItem('只读', 'Agent 不能改文件', cur === 'readonly', function () {
+      if (lastPerm.writeMode) { vscode.postMessage({ type: 'writeMode' }); }
+      if (lastPerm.planMode !== 'off') { vscode.postMessage({ type: 'setPlanMode', mode: 'off' }); }
+    }));
+    permMenu.appendChild(permMenuItem('可写', '能直接改文件，写完才看结果', cur === 'write', function () {
+      if (!lastPerm.writeMode) { vscode.postMessage({ type: 'writeMode' }); }
+      if (lastPerm.planMode !== 'off') { vscode.postMessage({ type: 'setPlanMode', mode: 'off' }); }
+    }));
+    permMenu.appendChild(permMenuItem('先计划', '先出计划，写每处前先申请', cur === 'planOn', function () {
+      if (!lastPerm.writeMode) { vscode.postMessage({ type: 'writeMode' }); }
+      vscode.postMessage({ type: 'setPlanMode', mode: 'on' });
+    }));
+    permMenu.appendChild(permMenuItem('计划只读', '只调研出计划，本轮不写', cur === 'plan', function () {
+      if (!lastPerm.writeMode) { vscode.postMessage({ type: 'writeMode' }); }
+      vscode.postMessage({ type: 'setPlanMode', mode: 'readOnly' });
+    }));
+    permMenu.hidden = false;
+    flagPerm.setAttribute('aria-expanded', 'true');
   }
+
+  /* v1.15.3：写入确认已取消，这里只剩「命令前问我」。
+   * 写入要不要逐次把关，交给「权限 → 先计划」——那才是"先看要改什么再放行"。 */
+  function openConfirmMenu() {
+    if (!confirmMenu) { return; }
+    confirmMenu.textContent = '';
+    confirmMenu.appendChild(permMenuItem(
+      '命令前问我', lastPerm.shellConfirm ? '开' : '关', lastPerm.shellConfirm,
+      function () { vscode.postMessage({ type: 'shellConfirm' }); }
+    ));
+    var note = document.createElement('div');
+    note.className = 'perm-note';
+    note.textContent = '写入不再单独确认：可写即已授权。要逐次把关请用「权限 → 先计划」。';
+    confirmMenu.appendChild(note);
+    confirmMenu.hidden = false;
+    flagConfirm.setAttribute('aria-expanded', 'true');
+  }
+
+  if (flagPerm && permMenu) {
+    flagPerm.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var wasOpen = !permMenu.hidden;
+      closePermMenus();
+      if (!wasOpen) { openPermMenu(); }
+    });
+  }
+  if (flagConfirm && confirmMenu) {
+    flagConfirm.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var wasOpen = !confirmMenu.hidden;
+      closePermMenus();
+      if (!wasOpen) { openConfirmMenu(); }
+    });
+  }
+  document.addEventListener('click', function () { closePermMenus(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { closePermMenus(); }
+  });
   if (flagSubtask) {
     flagSubtask.addEventListener('click', function () { vscode.postMessage({ type: 'subtaskMode' }); });
-  }
-  if (flagPlan) {
-    /* 计划模式是三态，点一下弹选择器（面板→宿主→QuickPick），
-     * 不在按钮上循环切换：误点两次就到「只读」，很难察觉。 */
-    flagPlan.addEventListener('click', function () { vscode.postMessage({ type: 'planMode' }); });
   }
   if (sessionBtn && sessionMenu) {
     sessionBtn.addEventListener('click', function (e) {
@@ -1927,48 +2016,51 @@
           '｜超时 ' + msg.timeoutSec + ' s';
         /* 配色语义：warn（黄）= 已经开始不问就做，属于要留意的状态；
          * on（蓝）= 某项能力开着；其余中性灰。所以「确认：关」才是黄的。 */
-        if (flagWrite) {
-          flagWrite.textContent = msg.writeMode ? '写入：可写' : '写入：只读';
-          flagWrite.className = 'flag';
-          flagWrite.setAttribute('aria-pressed', msg.writeMode ? 'true' : 'false');
-          flagWrite.title = msg.writeMode
-            ? '写入模式：可写（Agent 能改文件，点击改回只读）'
-            : '写入模式：只读（Agent 不能改文件，点击允许写入）';
+        /* v1.15.3：5 个开关并成 3 个，合并后「权限」一个按钮回答一个问题：
+         * 现在能不能写？四档按"放开程度"排序，面板上只显示结论。
+         *   只读      —— 全局只读（压着一切）
+         *   可写      —— 全局放开，计划关
+         *   先计划    —— 可写，但先出计划、写前交 change 申请
+         *   计划只读  —— 可写，但本轮只调研、不写（比全局只读软：子任务仍可用）
+         * 四个内部状态照旧存着（writeMode / planMode），只是不再各占一个按钮。 */
+        var planNow = msg.planMode === 'on' ? 'on' : (msg.planMode === 'readOnly' ? 'readOnly' : 'off');
+        var permKind = !msg.writeMode ? 'readonly'
+          : planNow === 'readOnly' ? 'plan'
+            : planNow === 'on' ? 'planOn'
+              : 'write';
+        lastPerm = {
+          writeMode: !!msg.writeMode, planMode: planNow,
+          shellConfirm: !!msg.shellConfirm
+        };
+        if (flagPerm) {
+          var permLabel = { readonly: '只读', write: '可写', planOn: '先计划', plan: '计划只读' }[permKind];
+          flagPerm.textContent = '权限：' + permLabel + ' ▾';
+          flagPerm.className = 'flag' + (permKind === 'write' ? ' on' : '');
+          flagPerm.setAttribute('aria-pressed', permKind === 'write' ? 'true' : 'false');
+          flagPerm.title = {
+            readonly: '权限：只读——Agent 不能改文件（点开可以选择可写）',
+            write: '权限：可写——Agent 能直接改文件（点开可以改成先计划或只读）',
+            planOn: '权限：先计划——先出计划；每次写文件前先交改动申请，批准后再落盘',
+            plan: '权限：计划只读——本轮只调研出计划，不写任何文件（子任务仍可用）'
+          }[permKind];
         }
-        if (flagWriteConfirm) {
-          flagWriteConfirm.textContent = msg.writeConfirm ? '写入确认：开' : '写入确认：关';
-          flagWriteConfirm.className = 'flag';
-          flagWriteConfirm.setAttribute('aria-pressed', msg.writeConfirm ? 'true' : 'false');
-          flagWriteConfirm.title = msg.writeConfirm
-            ? '写入确认：开（每次写文件前先问你，点击关闭）'
-            : '写入确认：关——写文件不再问你，直接生效（点一下重新打开）';
-        }
-        if (flagShellConfirm) {
-          flagShellConfirm.textContent = msg.shellConfirm ? '命令确认：开' : '命令确认：关';
-          flagShellConfirm.className = 'flag';
-          flagShellConfirm.setAttribute('aria-pressed', msg.shellConfirm ? 'true' : 'false');
-          flagShellConfirm.title = msg.shellConfirm
-            ? '命令确认：开（每条命令执行前先问你，点击关闭）'
-            : '命令确认：关——PowerShell/CMD 直接运行，不再问你（点一下重新打开）';
+        if (flagConfirm) {
+          /* v1.15.3：写入确认已取消，这个按钮只剩命令确认一项。 */
+          flagConfirm.textContent = '命令确认：' + (msg.shellConfirm ? '开' : '关') + ' ▾';
+          /* 关掉 = 不问就执行本机命令，是要留意的状态，用警示色。 */
+          flagConfirm.className = 'flag' + (msg.shellConfirm ? '' : ' warn');
+          flagConfirm.setAttribute('aria-pressed', msg.shellConfirm ? 'true' : 'false');
+          flagConfirm.title = msg.shellConfirm
+            ? '命令确认：开——每条 PowerShell/CMD 执行前先问你（点开可关闭）'
+            : '命令确认：关——本机命令直接执行，不再问你（点开可重新打开）';
         }
         if (flagSubtask) {
           flagSubtask.textContent = msg.subtaskMode ? '子任务：开' : '子任务：关';
-          flagSubtask.className = 'flag';
+          flagSubtask.className = 'flag' + (msg.subtaskMode ? ' on' : '');
           flagSubtask.setAttribute('aria-pressed', msg.subtaskMode ? 'true' : 'false');
           flagSubtask.title = msg.subtaskMode
-            ? '子任务模式：开（独立子任务可交给子代理，点击关闭）'
+            ? '子任务模式：开（独立子任务可交给子代理，点击关闭；计划只读时仍可用）'
             : '子任务模式：关（点击开启）';
-        }
-        if (flagPlan) {
-          var pm = msg.planMode === 'on' ? 'on' : (msg.planMode === 'readOnly' ? 'readOnly' : 'off');
-          flagPlan.textContent = pm === 'off' ? '计划：关' : (pm === 'on' ? '计划：开' : '计划：只读');
-          flagPlan.className = 'flag' + (pm === 'off' ? '' : ' on');
-          flagPlan.setAttribute('aria-pressed', pm === 'off' ? 'false' : 'true');
-          flagPlan.title = pm === 'off'
-            ? '计划模式：关（点击先出计划、写文件前先交改动申请）'
-            : pm === 'on'
-              ? '计划模式：开（先出计划；写文件前先交改动申请，批准后执行）'
-              : '计划模式：只读（这一轮只调研出计划，不写任何文件）';
         }
         if (msg.sessions) {
           switchScreen(msg.activeId, 0, true);

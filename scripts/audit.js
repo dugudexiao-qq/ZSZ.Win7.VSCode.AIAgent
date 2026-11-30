@@ -134,7 +134,6 @@ async function call(tool, args, cfg) {
 
 async function main() {
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   const cfg = runtime.getConfig();
 
   /* ---------- listFiles / readFile ---------- */
@@ -878,7 +877,6 @@ async function main() {
   /* ---------- wave 2: adversarial / non-standard model output ---------- */
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'zsz-audit2-'));
   await runtime.setWriteMode(true);
-  await runtime.setWriteConfirm(false);
   write('a.txt', 'alpha');
   write('docs/guide.md', '# g');
   write('docs/note.txt', 'n');
@@ -1203,7 +1201,6 @@ async function main() {
     fs.writeFileSync(target, 'before', 'utf8');
     const shared = [];
     const cfg = runtime.getConfig();
-    cfg.constraints = Object.assign({}, cfg.constraints, { confirmWrite: false });
     await runtime.setWriteMode(true);
     const answer = await agent.runTool(
       { tool: 'saveText', args: { path: 'snap-me.txt', text: 'after' } },
@@ -1218,7 +1215,29 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('startup: the heavy bits are deferred, not run inside activate', function () {
+    await test('permission buttons are merged into three, and writable means authorised', function () {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+    const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+    const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    /* 5 个并成 3 个：权限 / 命令确认 / 子任务。旧的四个按钮不能再回来。 */
+    ['flagPerm', 'flagConfirm', 'flagSubtask'].forEach(function (id) {
+      assert.ok(html.indexOf('id="' + id + '"') !== -1, 'panel must carry ' + id);
+    });
+    ['flagWrite"', 'flagWriteConfirm', 'flagShellConfirm', 'flagPlan"'].forEach(function (id) {
+      assert.strictEqual(html.indexOf('id="' + id), -1, id + ' must stay merged away');
+    });
+    /* 权限下拉的四档是"最终状态"，不是开关：点哪个就是哪个。 */
+    ['只读', '可写', '先计划', '计划只读'].forEach(function (label) {
+      assert.ok(chat.indexOf("'" + label + "'") !== -1, 'the 权限 menu must offer ' + label);
+    });
+    /* 关键不变量：给了可写就不再逐次弹窗问同一件事。 */
+    assert.strictEqual(/confirmWriteAction/.test(agent), false,
+      'a second per-write permission after the write switch is on must not come back');
+    assert.ok(chat.indexOf('写入不再单独确认') !== -1,
+      'the confirm menu must say why write confirmation is gone');
+  });
+
+  await test('startup: the heavy bits are deferred, not run inside activate', function () {
     const ext = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
     assert.ok(!/^  checkStaleSettings\(context\);$/m.test(ext),
       'the settings audit must not run synchronously in activate (it reads 3-4 settings.json files)');
@@ -1257,7 +1276,7 @@ async function main() {
     const rules = require('../src/rules');
     const base = {
       readOnly: false, deniedTools: [], allowedReadGlobs: ['**/*'],
-      subtaskMode: true, confirmWrite: true
+      subtaskMode: true
     };
     const ro = rules.checkToolCall({ tool: 'createFile', args: { path: 'a.txt', text: 'x' } },
       Object.assign({}, base, { planMode: 'readOnly' }));
