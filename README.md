@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.5-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.15.6-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.6**：**GitCode 发行版补齐，并把「发版」这件事接回正轨**。
+  - 现象：GitCode 的 Release 停在 v1.13.1，v1.13.2 ~ v1.15.5 共 17 个版本一个都没有；tag 也完全没有。
+  - 根因：v1.14 之后我只用 GitHub API 手动发版，从没跑过仓库里本来就有的 \`publish-release.js\`（它支持双端发布）；分支推了、tag 和 release 都没跟着走。
+  - 补齐：17 个版本全部补发到 GitCode（附件齐全）。其中 7 个的安装包当初删掉了，从各自的 tag 用 \`git archive\` + 该版本自带的打包脚本重建，内容与当时一致。
+  - 修根：\`push-all\` 现在会顺手把本地 tag 推到两端（只推远端缺的）；新增 \`scripts/backfill-gitcode.js\` 和 \`scripts/rebuild-missing-vsix.js\`，缺什么补什么，audit 里也加了断言防止再断一端。
 - **v1.15.5**：**README 徽章改 PNG（Win7 上图片不再崩坏）**。
   - 现象：README 顶部的 version / license / platform 三个徽章，在 Win11 正常，在 Win7 上文字在、图片是破图。
   - 根因：shields.io 默认返回 `image/svg+xml`；VS Code 1.70.2（Electron 17 / Chromium 98）在部分 Win7 环境里渲染远程 SVG 图片会失败。

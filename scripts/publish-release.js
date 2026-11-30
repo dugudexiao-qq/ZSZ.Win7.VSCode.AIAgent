@@ -55,6 +55,9 @@ const REPLACE = has('--replace');
 const BACKFILL = has('--backfill');
 const TAG = valueOf('--tag');
 const NOTES_FILE = valueOf('--notes');
+/* 默认两端都发。GitHub 的 git 通道在本机经常不通，但 release 走的是
+ * api.github.com（通的），所以这里不自动裁剪，只在失败时把话说清楚：
+ * 一端失败不应让另一端的结果被忽略。 */
 const HOSTS = (valueOf('--hosts') || 'gitcode,github')
   .split(',')
   .map((h) => h.trim().toLowerCase())
