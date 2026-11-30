@@ -80,8 +80,51 @@ function fileMode(treeSha, path) {
   return out ? out.split(/\s+/)[0] : '100644';
 }
 
-async function main() {
-  const ref = await api('/git/ref/heads/main');
+/* 把本地的远端跟踪引用对齐到 GitHub 的真实 HEAD。
+ * API 重建的提交在本机不存在（git 通道不通，没法 fetch），所以要先把这条
+ * 提交的对象在本机造出来，跟踪引用才指得过去。
+ *
+ * 做法：本地有内容完全相同的提交（同 tree 同 parent 同 message）就用它当
+ * "等价 SHA"——这是最省事、也最诚实的贴法：本机看到的就是"已推送"。找不到
+ * 等价提交时退回用 git update-ref 指向 API SHA，对象缺失就只提示不报错。
+ */
+function syncTrackingRef(sha, meta) {
+  try {
+    const old = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], { encoding: 'utf8' }).trim();
+    if (old === sha) {
+      console.log('refs/remotes/origin/main 已对齐 (' + sha.slice(0, 8) + ')');
+      return;
+    }
+    const local = equivalentCommit(sha, meta);
+    const target = local || sha;
+    git(['update-ref', 'refs/remotes/origin/main', target, old || '']);
+    if (local) {
+      console.log('refs/remotes/origin/main -> ' + local.slice(0, 8) +
+        '（本机等价提交；GitHub 上是 ' + sha.slice(0, 8) + '，内容相同）');
+    } else {
+      console.log('refs/remotes/origin/main -> ' + sha.slice(0, 8) + '（本地跟踪引用已对齐）');
+    }
+  } catch (e) {
+    console.error('warning: could not update refs/remotes/origin/main: ' + (e && e.message ? e.message : e));
+  }
+}
+
+/* 在本机找一个与 GitHub 提交内容等价的本地提交：tree 相同、首行 subject
+ * 相同。API 重建只换了 SHA，树和说明都是一样的，所以一定能命中自己刚推的
+ * 那条。命中后跟踪引用指向本地对象，git 不需要那个不存在的对象。 */
+function equivalentCommit(remoteSha, meta) {
+  const want = meta && meta.tree;
+  const subjectWanted = meta && meta.subject;
+  if (!want || !subjectWanted) { return ''; }
+  const list = git(['rev-list', '--max-count=60', 'HEAD'], { encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean);
+  for (const c of list) {
+    if (git(['rev-parse', c + '^{tree}'], { encoding: 'utf8' }).trim() !== want) { continue; }
+    if (subject(c) === subjectWanted) { return c; }
+  }
+  return '';
+}
+
+async function main() {  const ref = await api('/git/ref/heads/main');
   let parentSha = ref.object.sha;
   const remoteCommit = await api('/git/commits/' + parentSha);
   const remoteSubject = String(remoteCommit.message || '').split(/\r?\n/)[0];
@@ -99,6 +142,9 @@ async function main() {
   const pending = local.slice(start + 1);
   if (!pending.length) {
     console.log('GitHub is already up to date (' + parentSha.slice(0, 8) + ')');
+    /* 内容已同步，只是本地跟踪引用可能还停在一个更早的 SHA（上次是 API
+     * 推的，git 不知道）。顺手对齐，`git status` 才不会一直显示 ahead。 */
+    syncTrackingRef(parentSha, { tree: remoteCommit.tree.sha, subject: remoteSubject });
     return;
   }
   console.log('replaying ' + pending.length + ' commit(s) onto ' + parentSha.slice(0, 8));
@@ -144,6 +190,20 @@ async function main() {
   if (!DRY) {
     await api('/git/refs/heads/main', 'PATCH', { sha: parentSha, force: false });
     console.log('main -> ' + parentSha);
+    syncTrackingRef(parentSha, {
+      tree: git(['rev-parse', local[local.length - 1] + '^{tree}'], { encoding: 'utf8' }).trim(),
+      subject: subject(local[local.length - 1])
+    });
+    /* 内容一致性自检：两端树必须相同。SHA 不同没关系（API 造的新对象），
+     * 树相同就说明文件一模一样，这正是「两端保持统一」的定义。 */
+    const localTreeNow = git(['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+    const remoteHead = await api('/git/commits/' + parentSha);
+    if (localTreeNow === remoteHead.tree.sha) {
+      console.log('tree 一致：' + localTreeNow.slice(0, 8) + '（两端的文件内容完全相同）');
+    } else {
+      console.error('WARNING: tree mismatch — local ' + localTreeNow + ' vs GitHub ' + remoteHead.tree.sha);
+      process.exitCode = 2;
+    }
   }
 }
 

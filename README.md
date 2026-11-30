@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.0-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
+[![Version](https://img.shields.io/badge/version-1.15.1-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -47,9 +47,9 @@
 
 每个版本都有对应的 Release（发行版），附件即离线安装包：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.0** 的附件 `zsz-win7-vscode-aiagent-1.15.0.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.15.0](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.0/zsz-win7-vscode-aiagent-1.15.0.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.0.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.1** 的附件 `zsz-win7-vscode-aiagent-1.15.1.vsix`（约 200 KB）
+   （直链：[Releases/download/v1.15.1](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.1/zsz-win7-vscode-aiagent-1.15.1.vsix)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.1.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -181,7 +181,8 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
-- **v1.15.0**：**任务队列合并 + 队列暂停 + 计划模式**。
+- **v1.15.1**：**推送流程不再"总有一端回退"**。GitHub 的 git 通道常年被代理挡住（`CONNECT tunnel ... 502`），只有 api.github.com 通，所以每次只能走 API 重新造提交——SHA 变了，本地 `origin/main` 还停在旧提交，于是看起来永远"有一端要回退"。现在：API 回退推完后会自动把本地跟踪引用对齐到等价的本地提交，`git status` 不再显示 ahead；并新增 `npm run push:all`，一次推两端、输出两端 tree SHA 是否一致（树相同即内容完全相同，SHA 不同只是 API 重建的副作用）。
+- **v1.15.1**：**任务队列合并 + 队列暂停 + 计划模式**。
   - **一张清单管两类任务**：待发送的消息和定时任务不再分成两块，合在同一条队列里，顺序就是执行顺序。整行按住就能拖动（也可以展开后用 ↑/↓ 微调），落点有冷色竖线提示；新加的任务永远进队尾。
   - **每条默认折叠成一行**：一行里是「类型徽标 + 时间/倒计时 + 摘要 + 操作」，点开才显示全文与更多操作。展开状态刷新不会丢，也不会因为每秒刷新倒计时而被收起。
   - **队列暂停**：清单头部的「暂停」只挂住待发送的消息，定时任务照旧按点触发。以前某一轮报错会把队列标成已暂停、成功后又会自动放行——现在把「用户亲手点的暂停」和「报错自动挂起」分开：前者一轮成功也不会被悄悄解除。

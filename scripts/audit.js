@@ -1218,7 +1218,24 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('plan mode: readOnly blocks writes, on allows them, off leaves no plan section', function () {
+    await test('push-all: reports both ends and compares trees, not SHAs', function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'push-all.js'), 'utf8');
+    assert.ok(/push-github-api\.js/.test(src), 'the fallback must reuse the API pusher');
+    assert.ok(/remoteGhTree === localTree/.test(src),
+      'the verdict must compare tree SHAs: an API-rebuilt commit has a different SHA but identical content');
+    assert.ok(/execFileSync\(process\.execPath/.test(src),
+      'the fallback must run node directly (git cannot exec "git node …")');
+  });
+
+  await test('github API push aligns the local tracking ref instead of leaving "ahead N"', function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'push-github-api.js'), 'utf8');
+    assert.ok(/syncTrackingRef/.test(src) && /refs\/remotes\/origin\/main/.test(src),
+      'after an API push the local remote-tracking ref must move, or every push looks like a rollback');
+    assert.ok(/equivalentCommit/.test(src),
+      'the tracking ref must point at a local equivalent commit, since the API SHA has no local object');
+  });
+
+  await test('plan mode: readOnly blocks writes, on allows them, off leaves no plan section', function () {
     const rules = require('../src/rules');
     const base = {
       readOnly: false, deniedTools: [], allowedReadGlobs: ['**/*'],
