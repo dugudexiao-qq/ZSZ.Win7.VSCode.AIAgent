@@ -1215,7 +1215,28 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('README badges are PNG: Win7 cannot render remote SVG images', function () {
+    await test('releases must reach BOTH hosts, and tags must be pushed with the branch', function () {
+    const pushAll = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'push-all.js'), 'utf8');
+    assert.ok(/function pushTags\(/.test(pushAll) && /pushTags\(\);/.test(pushAll),
+      'push-all must push tags: a branch without tags left GitCode with zero version markers');
+    assert.ok(/ls-remote', '--tags'/.test(pushAll),
+      'it must only push the tags the remote is missing, not re-push everything');
+    assert.ok(/gitcode.*origin|'gitcode', 'origin'/.test(pushAll),
+      'both remotes must receive the tags');
+
+    /* 发布脚本存在且默认两端：不能只发一边。 */
+    const publish = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'publish-release.js'), 'utf8');
+    assert.ok(/gitcode,github/.test(publish), 'publish-release must default to both hosts');
+    assert.ok(/gitcode/i.test(publish) && /github/i.test(publish), 'both hosts must be implemented');
+
+    /* 缺包时能从 tag 重建，否则旧版本永远补不回来。 */
+    const rebuild = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'rebuild-missing-vsix.js'), 'utf8');
+    assert.ok(/archive/.test(rebuild) && /pack-vsix\.js/.test(rebuild),
+      'missing vsix must be rebuildable from its tag');
+  });
+
+
+  await test('README badges are PNG: Win7 cannot render remote SVG images', function () {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
     const badges = [...readme.matchAll(/https:\/\/img\.shields\.io\/badge\/[^)\s]+/g)].map(function (m) { return m[0]; });
     assert.ok(badges.length >= 1, 'README should keep its version badge');

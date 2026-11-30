@@ -75,6 +75,44 @@ function tryGitPush(remote) {
   }
 }
 
+/* 把本地 tag 推到远端（只推远端缺的那些，避免每次全量重推）。
+ * 分支推完还不够：v1.14 之后有一段时间只推分支不推 tag，结果 GitCode 上一个
+ * 版本标记都没有，release 也全缺。tag 是「哪个提交就是哪个版本」的唯一凭据。
+ * GitHub 的 git 通道常年不通，失败不致命——那边本来就用 API 发 release。 */
+function pushTags() {
+  let local = [];
+  try {
+    local = git(['tag', '-l']).split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
+  } catch (e) {
+    return;
+  }
+  if (!local.length) { return; }
+  for (const remote of ['gitcode', 'origin']) {
+    let remoteTags = new Set();
+    try {
+      const out = git(['ls-remote', '--tags', remote], { encoding: 'utf8' });
+      remoteTags = new Set(out.split(/\r?\n/)
+        .map((l) => (l.split('refs/tags/')[1] || '').replace(/\^\{\}$/, ''))
+        .filter(Boolean));
+    } catch (e) {
+      console.log('  ' + remote + ' tag 列表读取失败，跳过');
+      continue;
+    }
+    const pending = local.filter((t) => !remoteTags.has(t));
+    if (!pending.length) {
+      console.log('  ' + remote + ' tag 已同步');
+      continue;
+    }
+    try {
+      git(['push', remote, '--tags'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      console.log('  ' + remote + ' 推送 ' + pending.length + ' 个 tag：' + pending.slice(-5).join(' '));
+    } catch (e) {
+      const msg = String((e.stderr || '') + (e.message || '')).trim().split('\n').slice(-1)[0];
+      console.log('  ' + remote + ' tag 推送失败：' + msg);
+    }
+  }
+}
+
 (async () => {
   const sha = head();
   const localTree = tree();
@@ -108,6 +146,11 @@ function tryGitPush(remote) {
       console.error('         API 回退也失败：' + String((e.stderr || e.message)).trim().split('\n').slice(-1)[0]);
     }
   }
+
+  /* 2.5) tag：分支推完还不够。v1.14 之后有一段时间只推分支不推 tag，
+   * 结果 GitCode 上一个版本标记都没有（release 也全缺）。tag 是"哪个提交
+   * 就是哪个版本"的唯一凭据，必须跟着分支一起走。 */
+  pushTags();
 
   /* 3) 校验：两端 tree 必须相同。SHA 不同不算问题（API 重造），树相同即内容一致。 */
   const remoteGh = await ghHead();
