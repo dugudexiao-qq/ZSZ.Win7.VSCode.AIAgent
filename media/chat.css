@@ -169,6 +169,73 @@ button.flag:hover {
   color: var(--vscode-foreground);
 }
 
+/* 开了的能力用强调色描边（v1.15.3）：四个开关不是并列的布尔值，
+ * 「计划：开/只读」和「子任务：开」都应该一眼看出是"亮着"的。 */
+button.flag.on {
+  color: var(--c-accent);
+  border-color: var(--c-accent);
+}
+/* 当前不生效（比如全局只读时的「写入确认」）：暗下去但不隐藏——
+ * 藏起来用户会以为设置丢了，暗下去才是"知道有这么个开关，只是现在用不上"。 */
+button.flag.muted {
+  opacity: 0.45;
+}
+button.flag.muted:hover { opacity: 0.7; }
+
+/* 合并后的权限/确认下拉（v1.15.3）：点开关在它下面展开，选项即最终状态。
+ * 用 absolute 定位挂在按钮容器上，不挤压标题行；z-index 只压过对话区。 */
+.perm-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.perm-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 208px;
+  max-width: 280px;
+  padding: 4px;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, #252526));
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+.perm-menu[hidden] { display: none; }
+.perm-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: 1px;
+  width: 100%;
+  padding: 4px 7px;
+  text-align: left;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.perm-item:hover { background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14)); }
+.perm-item.checked .perm-item-label { color: var(--c-accent); }
+.perm-item-label {
+  font-size: 11px;
+  line-height: 15px;
+}
+.perm-item-hint {
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+}
+.perm-note {
+  margin: 4px 7px 2px 7px;
+  padding-top: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
 button {
   font-family: inherit;
   font-size: 12px;

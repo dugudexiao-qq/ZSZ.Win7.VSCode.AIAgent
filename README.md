@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.2-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
+[![Version](https://img.shields.io/badge/version-1.15.3-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -47,9 +47,9 @@
 
 每个版本都有对应的 Release（发行版），附件即离线安装包：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.2** 的附件 `zsz-win7-vscode-aiagent-1.15.2.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.15.2](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.2/zsz-win7-vscode-aiagent-1.15.2.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.2.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.3** 的附件 `zsz-win7-vscode-aiagent-1.15.3.vsix`（约 200 KB）
+   （直链：[Releases/download/v1.15.3](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.3/zsz-win7-vscode-aiagent-1.15.3.vsix)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.3.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -102,7 +102,7 @@
 三条要知道的限制与约定：
 
 - **VS Code 必须开着**。定时器活在扩展宿主进程里，关掉 VS Code 到点不会执行。错过的任务直接跳过（一次性任务失效；每天任务排到第二天），不会在你中午开机时补跑凌晨两点的批。
-- **无人值守：确认弹窗不弹，改按推荐执行**。夜里没人点弹窗，老做法是等 `confirmTimeoutMs`（默认 120 秒）超时后当拒绝，整条任务白跑。现在定时任务那一轮里，写入确认、命令确认、工具审批三个弹窗都按推荐选项（= 弹窗上的主按钮）自动通过，并在对话里留一条 `[无人值守] 定时任务未弹窗询问，已按推荐自动确认：…`，事后能看清 AI 替你点了什么。想恢复逐次确认：设置里关掉 `win7Agent.scheduledUnattended`。注意这**不会**绕过只读模式——`constraints.readOnly` 仍然拦住所有写入。
+- **无人值守：确认弹窗不弹，改按推荐执行**。夜里没人点弹窗，老做法是等 `confirmTimeoutMs`（默认 120 秒）超时后当拒绝，整条任务白跑。现在定时任务那一轮里，命令确认、工具审批等弹窗都按推荐选项（= 弹窗上的主按钮）自动通过，并在对话里留一条 `[无人值守] 定时任务未弹窗询问，已按推荐自动确认：…`，事后能看清 AI 替你点了什么。想恢复逐次确认：设置里关掉 `win7Agent.scheduledUnattended`。注意这**不会**绕过只读模式——`constraints.readOnly` 仍然拦住所有写入。
 - **任务最多 20 条**，随窗口生命周期存活；存在 globalState 里，重载/重启不丢。
 
 ## 计划模式（先计划，再动手）
@@ -151,8 +151,8 @@ feed 的内容很宽松，认这三种形态之一即可：
 |---|---|---|
 | `baseUrl` / `model` | 空 | 服务地址（`http://主机:端口/v1`）与模型别名，必填 |
 | `preferShell` | auto | 默认 Shell：auto=有 Git Bash 用 bash，否则 PowerShell |
-| `constraints.readOnly` | true | 只读模式（写入工具被拦截） |
-| `constraints.confirmWrite` / `confirmShell` | true | 写入 / 命令逐条确认 |
+| `constraints.readOnly` | true | 只读模式（写入工具被拦截）；改为可写后写入直接生效，不再逐次确认 |
+| `constraints.confirmShell` | true | 命令执行前逐条确认（写入不再确认） |
 | `constraints.allowShell` / `allowedShellCommands` | true / 空 | Shell 总开关 / 命令白名单（按 `;` `&&` `\|` 分段，每段都要命中） |
 | `constraints.deniedTools` | insertText | 工具黑名单 |
 | `maxHistoryMessages` / `maxContextChars` | 100 / 8000 | 历史条数 / 上下文字符预算；改这两项时会按当前模型给一次推荐值（可选一键套用） |
@@ -160,6 +160,7 @@ feed 的内容很宽松，认这三种形态之一即可：
 | `subtaskMode` / `taskCheck` | false / true | 子任务模式 / 完成自检 |
 | `planMode` | off | 计划模式：off 直接执行 / on 先计划再动手（写前交改动申请）/ readOnly 计划内只读 |
 | `prewarmFileIndex` | true | 面板空闲时预热 @ 文件索引；超大仓库可关掉，改为首次打 @ 才扫 |
+| ~~`constraints.confirmWrite`~~ | — | v1.15.3 已取消：给了「可写」就是授权，写文件不再逐次确认 |
 | `stream` / `confirmTimeoutMs` | false / 120000 | 打字机显示（本地回放）/ 确认弹窗超时 |
 | `scheduledUnattended` | true | 定时任务无人值守：确认弹窗改按推荐自动执行 |
 | `sessions` / `autoLearn` | - / true | 会话保留配置 / 自动经验学习 |
@@ -182,13 +183,17 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.3**：**权限开关合并 + 写入确认取消**。
+  - **5 个按钮并成 3 个**：`权限`（只读 / 可写 / 先计划 / 计划只读，点一下选最终状态）、`命令确认`（开/关）、`子任务`。原来「写入：只读」和「计划：只读」两个都叫只读，用户分不清谁管谁。
+  - **写入确认彻底取消**：给了「可写」就是授权，写文件不再逐次弹窗——授权之后再问一遍同一件事没有意义。要逐次把关请用「权限 → 先计划」，那才是先看要改什么再放行。
+  - **修正三处互相矛盾**：计划只读不再连带拦 `runSubtask`（子任务只读，计划阶段正该用它调研）；报错按「全局只读 > 计划只读」排序，不再暗示确认一下就能写；计划开与写确认的先后在提示词里写死（先 change 申请，再落盘）。
 - **v1.15.2**：**启动轻量化（体检：activate 约 95ms，重的是三处可推迟的工作）**。
   - **设置体检不再占启动路径**：它要读三四个 settings.json 并解析，现在推迟到面板首次可见（或在后台时等窗口获得焦点）后 2.5 秒再做，只跑一次。
   - **@ 文件索引改为空闲预热**：以前面板一挂载就扫全工作区，大仓库里这是"打开就卡一下"的主因。现在首屏画完后 800ms 才扫；超大仓库可在设置里关掉 `prewarmFileIndex`，只在第一次打 @ 时扫。
   - **倒计时计时器只在可见且有任务时跑**：切到后台就停，回到前台先对齐一次再续。之前它是常开面板时唯一的常驻唤醒源。
   - 新增 `scripts/startup-profile.js`：逐模块量启动耗时并标注"必要 / 可推迟"，以后改动可随时复查。
-- **v1.15.2**：**推送流程不再"总有一端回退"**。GitHub 的 git 通道常年被代理挡住（`CONNECT tunnel ... 502`），只有 api.github.com 通，所以每次只能走 API 重新造提交——SHA 变了，本地 `origin/main` 还停在旧提交，于是看起来永远"有一端要回退"。现在：API 回退推完后会自动把本地跟踪引用对齐到等价的本地提交，`git status` 不再显示 ahead；并新增 `npm run push:all`，一次推两端、输出两端 tree SHA 是否一致（树相同即内容完全相同，SHA 不同只是 API 重建的副作用）。
-- **v1.15.2**：**任务队列合并 + 队列暂停 + 计划模式**。
+- **v1.15.1**：**推送流程不再"总有一端回退"**。GitHub 的 git 通道常年被代理挡住（`CONNECT tunnel ... 502`），只有 api.github.com 通，所以每次只能走 API 重新造提交——SHA 变了，本地 `origin/main` 还停在旧提交，于是看起来永远"有一端要回退"。现在：API 回退推完后会自动把本地跟踪引用对齐到等价的本地提交，`git status` 不再显示 ahead；并新增 `npm run push:all`，一次推两端、输出两端 tree SHA 是否一致（树相同即内容完全相同，SHA 不同只是 API 重建的副作用）。
+- **v1.15.0**：**任务队列合并 + 队列暂停 + 计划模式**。
   - **一张清单管两类任务**：待发送的消息和定时任务不再分成两块，合在同一条队列里，顺序就是执行顺序。整行按住就能拖动（也可以展开后用 ↑/↓ 微调），落点有冷色竖线提示；新加的任务永远进队尾。
   - **每条默认折叠成一行**：一行里是「类型徽标 + 时间/倒计时 + 摘要 + 操作」，点开才显示全文与更多操作。展开状态刷新不会丢，也不会因为每秒刷新倒计时而被收起。
   - **队列暂停**：清单头部的「暂停」只挂住待发送的消息，定时任务照旧按点触发。以前某一轮报错会把队列标成已暂停、成功后又会自动放行——现在把「用户亲手点的暂停」和「报错自动挂起」分开：前者一轮成功也不会被悄悄解除。

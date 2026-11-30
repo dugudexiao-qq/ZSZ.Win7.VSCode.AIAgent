@@ -373,15 +373,23 @@ class ChatViewProvider {
           '<button id="endpoint" class="menu-item" title="设置服务地址 / 端口">服务地址 / 端口</button>' +
           '<button id="settings" class="menu-item" title="打开插件设置">插件设置</button>' +
         '</div>' +
-        /* 4 个运行开关：文字写清状态（只读/可写、开/关），不用图标——
-         * 图标要额外记住含义，文字直接可读。放在标题下方第二行，
-         * 窄面板时自动换行，不会把标题挤掉。 */
+        /* 3 个运行开关（v1.15.3 由 5 个合并而来）：
+         *   权限  —— 全局写入 + 计划两态（只读 / 先计划）合成一个"现在能不能写"
+         *   确认  —— 写入确认 + 命令确认合成一个"要问几次"
+         *   子任务
+         * 原来 5 个按钮在窄侧栏里折成两三行，而且「写入：只读」和「计划：只读」
+         * 两个都叫只读，用户根本分不清谁管谁。合并后每个按钮只回答一个问题：
+         * 能不能写、问不问、能不能拆分。细节点开再看。 */
         '<span class="flags" role="group" aria-label="运行选项">' +
-          '<button id="flagWrite" class="flag" type="button" aria-pressed="false" title="写入模式：只读（Agent 不能改文件，点击允许写入）">写入：只读</button>' +
-          '<button id="flagWriteConfirm" class="flag" type="button" aria-pressed="true" title="写入确认：开（每次写文件前先问你，点击关闭）">写入确认：开</button>' +
-          '<button id="flagShellConfirm" class="flag" type="button" aria-pressed="true" title="命令确认：开（每条命令执行前先问你，点击关闭）">命令确认：开</button>' +
+          '<span class="perm-wrap">' +
+            '<button id="flagPerm" class="flag" type="button" aria-pressed="false" aria-haspopup="menu" aria-expanded="false" title="权限：只读（点击选择 只读 / 可写 / 先计划 / 计划只读）">权限：只读 ▾</button>' +
+            '<div id="permMenu" class="perm-menu" role="menu" hidden></div>' +
+          '</span>' +
+          '<span class="perm-wrap">' +
+            '<button id="flagConfirm" class="flag" type="button" aria-pressed="true" aria-haspopup="menu" aria-expanded="false" title="确认：写入 + 命令都问（点击分别关闭）">确认：都问 ▾</button>' +
+            '<div id="confirmMenu" class="perm-menu" role="menu" hidden></div>' +
+          '</span>' +
           '<button id="flagSubtask" class="flag" type="button" aria-pressed="false" title="子任务模式：关（点击允许把独立子任务交给子代理）">子任务：关</button>' +
-          '<button id="flagPlan" class="flag" type="button" aria-pressed="false" title="计划模式：关（点击先出计划、写文件前先交改动申请）">计划：关</button>' +
         '</span>' +
       '</div>\n' +
       /* 记忆条：百分比退到后台，主标题直接说「忘了什么 / 压缩了什么」。
@@ -575,7 +583,6 @@ class ChatViewProvider {
       activeId: this._activeId,
       writeMode: runtime.isWriteMode(),
       shellConfirm: runtime.isShellConfirm(),
-      writeConfirm: config.constraints.confirmWrite === true,
       allowShell: summary.constraints.allowShell,
       subtaskMode: config.subtaskMode === true,
       planMode: runtime.getPlanMode(),
@@ -896,7 +903,9 @@ class ChatViewProvider {
         vscode.commands.executeCommand('win7Agent.toggleShellConfirm');
         break;
       case 'writeConfirm':
-        vscode.commands.executeCommand('win7Agent.toggleWriteConfirm');
+        /* v1.15.3：写入确认已取消。旧面板/旧快捷方式发来时给一句说明，
+         * 不要静默吞掉，否则用户会以为按钮坏了。 */
+        vscode.window.showInformationMessage('写入确认已取消：给「可写」就等于授权，不再逐次弹窗；需要逐次把关请用计划模式。');
         break;
       case 'subtaskMode':
         vscode.commands.executeCommand('win7Agent.toggleSubtaskMode');
@@ -904,6 +913,14 @@ class ChatViewProvider {
       case 'planMode':
         vscode.commands.executeCommand('win7Agent.switchPlanMode');
         break;
+      case 'setPlanMode':
+        /* v1.15.3：面板的「权限」下拉直接指定档位，不再弹 QuickPick。
+         * 与命令同一条写入路径（runtime.setPlanMode -> 能感知作用域的那一层）。 */
+        return runtime.setPlanMode(String(msg.mode || 'off'))
+          .then(function () { return this.postState(); }.bind(this))
+          .catch(function (e) {
+            vscode.window.showErrorMessage('切换计划模式失败：' + (e && e.message ? e.message : e));
+          });
       case 'openPanel':
         vscode.commands.executeCommand('win7Agent.openChatPanel');
         break;

@@ -103,7 +103,8 @@ function getConfig() {
   }), {
     allowShell: Boolean(cfgValue(c, 'constraints.allowShell')),
     confirmShell: cfgValue(c, 'constraints.confirmShell') !== false,
-    confirmWrite: cfgValue(c, 'constraints.confirmWrite') !== false,
+    /* v1.15.3：写入确认已取消，这里恒为 false，仅为兼容旧字段保留。 */
+    confirmWrite: false,
     allowedShellCommands: Array.isArray(shellWhitelist) ? shellWhitelist.map(String) : []
   });
 
@@ -635,16 +636,16 @@ async function setShellConfirm(enabled) {
   return isShellConfirm();
 }
 
-/* ---- write confirmation: user-facing switch for constraints.confirmWrite ----
+/* ---- 写入确认（v1.15.3 起恒为关：可写即已授权，不再逐次弹窗）----
  * true = each write (insert/save/create) must be approved in a modal.
  * false = writes go straight through (lower safety, but no repeated prompts). */
 function isWriteConfirm() {
-  return getConfig().constraints.confirmWrite === true;
+  return false;
 }
 
 async function setWriteConfirm(enabled) {
   const cfg = vscode.workspace.getConfiguration('win7Agent');
-  await cfg.update('constraints.confirmWrite', enabled === true, settingTarget(cfg, 'constraints.confirmWrite'));
+  /* 保留接口，避免旧调用点崩；实际不再写入设置。 */
   return isWriteConfirm();
 }
 

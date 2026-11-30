@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -44,7 +44,6 @@
     "onCommand:win7Agent.openChatPanel",
     "onCommand:win7Agent.toggleWriteMode",
     "onCommand:win7Agent.toggleShellConfirm",
-    "onCommand:win7Agent.toggleWriteConfirm",
     "onCommand:win7Agent.toggleSubtaskMode",
     "onCommand:win7Agent.switchPlanMode",
     "onCommand:win7Agent.setApiKey",
@@ -87,11 +86,6 @@
       {
         "command": "win7Agent.toggleShellConfirm",
         "title": "切换命令确认（开/关）(Toggle Shell Confirmation)",
-        "category": "ZSZ.Win7.VSCode.AIAgent"
-      },
-      {
-        "command": "win7Agent.toggleWriteConfirm",
-        "title": "切换写入确认（开/关）(Toggle Write Confirmation)",
         "category": "ZSZ.Win7.VSCode.AIAgent"
       },
       {
@@ -402,11 +396,6 @@
           "type": "boolean",
           "default": true,
           "description": "执行前弹窗显示完整命令。这是模型提议的命令真正运行前最后一道人工关卡；关闭后 AI 提议的命令将不再经你确认而直接运行。若关闭后仍弹窗：一是工作区 .vscode/settings.json 里的同名设置优先级更高（v1.1.0 起菜单开关会写到实际生效的作用域）；二是你可能同时开了「每次工具调用都确认」(constraints.requireToolApproval)，那是另一道关卡，请用「查看生效提示词与约束」命令查看具体生效值。"
-        },
-        "win7Agent.constraints.confirmWrite": {
-          "type": "boolean",
-          "default": true,
-          "description": "写入确认：新建/改写文件（createFile / saveText / 插入）前弹窗确认。默认开启；关闭后写入直接生效、不再弹窗（写入模式本身仍须开启）。v1.2.0 新增，此前版本写入会无条件弹窗、无法关闭。关闭后若仍弹窗，请检查工作区设置覆盖，或是否开着「每次工具调用都确认」(requireToolApproval)。"
         },
         "win7Agent.confirmTimeoutMs": {
           "type": "number",

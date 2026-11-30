@@ -19,7 +19,7 @@ Module._load = function (request) {
   if (request === 'vscode') { return { workspace: {}, window: {} }; }
   return originalLoad.apply(this, arguments);
 };
-const { historyLimit, subtaskLimit, isSubtaskMode, isWriteConfirm, confirmTimeoutMs, CONFIRM_TIMEOUT, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
+const { historyLimit, subtaskLimit, isSubtaskMode, confirmTimeoutMs, CONFIRM_TIMEOUT, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
 Module._load = originalLoad;
 const { isPathInside, truncate, truncateMiddle } = require('../src/pathUtils');
 const rules = require('../src/rules');
@@ -390,15 +390,25 @@ try {
     assert.notStrictEqual(CONFIRM_TIMEOUT, undefined, 'timeout sentinel must never equal a real answer');
   });
 
-  /* ---- write confirmation switch (v1.2.0) ---- */
-  check('write confirmation toggle defaults ON and can be turned off in either config shape', function () {
-    assert.strictEqual(isWriteConfirm({}), true, 'default is ON');
-    assert.strictEqual(isWriteConfirm({ constraints: {} }), true);
-    assert.strictEqual(isWriteConfirm({ confirmWrite: false }), false, 'top-level off');
-    assert.strictEqual(isWriteConfirm({ constraints: { confirmWrite: false } }), false, 'constraints off');
-    assert.strictEqual(isWriteConfirm({ confirmWrite: false, constraints: { confirmWrite: true } }), false);
-    const desc = rules.describeConstraints({ confirmWrite: false });
-    assert.ok(desc.some(function (l) { return /写入确认.*关闭/.test(l); }));
+  /* ---- 写入确认已取消（v1.15.3）：可写即已授权 ---- */
+  check('writes no longer ask for a second permission after the write switch is on', function () {
+    const agentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    assert.ok(!/confirmWriteAction/.test(agentSrc),
+      'the per-write modal must be gone: "writable" already means "you may write"');
+    assert.ok(!/isWriteConfirm/.test(agentSrc), 'the switch itself must be gone too');
+    /* 仍然要能被只读/黑名单挡住——取消的是弹窗，不是权限。 */
+    const c = { readOnly: true, planMode: 'off', deniedTools: [], allowedReadGlobs: ['**/*'], subtaskMode: true };
+    assert.strictEqual(rules.checkToolCall({ tool: 'createFile', args: { path: 'a.txt', text: 'x' } }, c).allowed, false,
+      'read-only must still block writes');
+    /* 需要逐次把关时用计划模式：写前先交 change 申请。 */
+    const plan = rules.compileSystemPrompt({
+      constraints: Object.assign({}, c, { readOnly: false, planMode: 'on' }), basePrompt: 'B'
+    });
+    assert.ok(/change/.test(plan) && /计划模式（已开启/.test(plan),
+      'the plan mode is the replacement for per-write confirmation');
+    const desc = rules.describeConstraints({ readOnly: false, planMode: 'off', deniedTools: [], allowedReadGlobs: ['**/*'] });
+    assert.ok(desc.some(function (l) { return /落盘前不再弹窗/.test(l); }),
+      'the constraint summary must say writes go straight through');
   });
 
   /* ---- file import ---- */
@@ -921,7 +931,8 @@ try {
     assert.strictEqual(props['win7Agent.model'].default, '', 'no built-in model name');
     assert.strictEqual(props['win7Agent.constraints.allowShell'].default, true, 'shell must be ON by default');
     assert.strictEqual(props['win7Agent.constraints.confirmShell'].default, true, 'per-command confirmation must stay ON');
-    assert.strictEqual(props['win7Agent.constraints.confirmWrite'].default, true, 'write confirmation switch must exist and default ON');
+    assert.strictEqual(props['win7Agent.constraints.confirmWrite'], undefined,
+      'v1.15.3: the write-confirmation switch is gone (writable == authorised)');
     /* v1.11.11: 旧的 win7Agent.allowWrite 已废弃，写入只由 readOnly + deniedTools 决定。 */
     assert.ok(!props['win7Agent.allowWrite'], 'the redundant legacy write switch must be gone');
     assert.strictEqual(props['win7Agent.confirmTimeoutMs'].default, 120000, 'confirm dialogs must time out by default');
@@ -937,11 +948,10 @@ try {
     assert.strictEqual(props['win7Agent.constraints.deniedTools'].default.indexOf('runCommand'), -1, 'runCommand must not be blacklisted by default');
     const factoryRules = props['win7Agent.defaultRules'].default.join('\n');
     assert.ok(!/不修改任何文件|默认只做解释和建议/.test(factoryRules), 'factory rules must NOT forbid writing files');
-    assert.strictEqual(manifest.contributes.commands.length, 26);
+    assert.strictEqual(manifest.contributes.commands.length, 25);
     const ids = manifest.contributes.commands.map(function (c) { return c.command; });
     assert.ok(ids.indexOf('win7Agent.switchProfile') !== -1, 'model-profile switcher command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleShellConfirm') !== -1, 'shell-confirmation toggle command must exist');
-    assert.ok(ids.indexOf('win7Agent.toggleWriteConfirm') !== -1, 'write-confirmation toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleSubtaskMode') !== -1, 'subtask-mode toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.manageLessons') !== -1, 'auto-lesson manager command must exist');
     assert.strictEqual(props['win7Agent.autoLearn'].default, true, 'auto-lesson learning must default ON');

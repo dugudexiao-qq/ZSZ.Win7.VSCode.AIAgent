@@ -21,7 +21,7 @@ const DEFAULT_CONSTRAINTS = {
   deniedTools: ['insertText'],
   allowedReadGlobs: ['**/*'],
   requireToolApproval: false,
-  confirmWrite: true
+  confirmWrite: false
 };
 
 function sanitizeRule(text) {
@@ -59,7 +59,7 @@ function normalizeConstraints(input) {
     deniedTools: denied,
     allowedReadGlobs: globs.length ? globs : DEFAULT_CONSTRAINTS.allowedReadGlobs.slice(),
     requireToolApproval: Boolean(c.requireToolApproval),
-    confirmWrite: c.confirmWrite !== false,
+    confirmWrite: false,
     subtaskMode: c.subtaskMode !== false,
     /* 计划模式（v1.15.0）：off 正常执行 / on 先出计划 / readOnly 计划内只读。
      * 三种取值不是一个布尔开关，因为「排计划」和「计划期间不许改」是两件事。 */
@@ -104,9 +104,8 @@ function describeConstraints(raw) {
   const unrestricted = c.allowedReadGlobs.length === 1 && c.allowedReadGlobs[0] === '**/*';
   if (!unrestricted) { lines.push('文件读取工具只允许读取匹配这些模式的文件：' + c.allowedReadGlobs.join('、')); }
   if (c.requireToolApproval) { lines.push('每次工具调用都需要用户逐次确认（这是独立于「命令确认」开关的工具审批，关闭命令确认不会关闭它）'); }
-  lines.push('写入确认：' + (c.confirmWrite === false
-    ? '关闭（createFile / saveText / 插入直接生效，不再弹窗；仍受写入模式与只读约束）'
-    : '开启（每次写入前弹窗确认；菜单里可关闭）'));
+  /* v1.15.3：写入前不再弹窗——「写入：可写」本身就是授权。 */
+  lines.push('写入：授权即可写，落盘前不再弹窗（要逐次把关请用计划模式：写前先交 change 申请）');
   lines.push('计划模式：' + (c.planMode === 'on'
     ? '开启（先写计划再动手；动手前一次写操作要先提交 change 申请，等你批准后才真正执行）'
     : c.planMode === 'readOnly'
@@ -233,6 +232,14 @@ function compileSystemPrompt(params) {
         '- 一轮只申请一处改动，做完再看下一处；全部做完按 VERIFY 自检并汇总。'
       );
     }
+    /* 计划申请与「写入确认」的先后（v1.15.3 写死，不再让模型自己猜）：
+     * change 就是计划阶段的确认动作，所以它一定在写之前；写入确认开关管的是
+     * 「真正落盘」那一下，两者不是二选一也不是重复。顺序固定：change → 写入。 */
+    sections.push(
+      '## 计划模式与确认开关的关系\n' +
+      '- 固定顺序：**先 change 申请，再调用写工具**。change 就是「这一步要改什么」的确认，' +
+      '写入已经授权（可写）就直接落盘，不会再弹确认窗——change 申请是计划阶段的把关，不是重复的弹窗。'
+    );
   }
 
   sections.push('## 优先级\n运行约束 > 长期通用要求（含经验教训）> 系统提示词 > 当前消息。若用户当前消息与长期通用要求或经验教训冲突，以长期通用要求为准并说明冲突。');
@@ -265,18 +272,29 @@ function checkToolCall(call, rawConstraints) {
   if (tool === 'runSubtask' && c.subtaskMode === false) {
     return { allowed: false, reason: '子任务模式未开启（win7Agent.subtaskMode=false）；请在菜单中开启后再调用' };
   }
-  /* 计划内只读：写操作一律拦下，并说明「这是计划阶段的限制，不是能力缺失」，
-   * 免得模型改用 runCommand 绕过去改文件。 */
-  if (c.planMode === 'readOnly' &&
-      (tool === 'insertText' || tool === 'saveText' || tool === 'createFile' || tool === 'runSubtask')) {
+  /* 拦截顺序即优先级（v1.15.3）：全局只读 > 计划只读。
+   * 以前计划只读排在前面，两者同时成立时报的是「计划模式正在生效，等你确认
+   * 后再执行」——暗示确认一下就能写，其实全局只读还压着，用户点一百次也没用。
+   * 先报真正卡死的那一条，模型才不会白等确认。 */
+  if ((tool === 'insertText' || tool === 'saveText' || tool === 'createFile') && c.readOnly) {
+    return {
+      allowed: false,
+      reason: '只读模式（win7Agent.constraints.readOnly = true），禁止写入或新建文件' +
+        (c.planMode === 'readOnly'
+          ? '；计划模式（计划内只读）同时生效，确认计划也不会解开——需要先打开「写入：可写」。'
+          : '')
+    };
+  }
+  /* 计划内只读：只拦「写」，不拦 runSubtask。
+   * 子任务只读、只回传结论，计划阶段用它去调研完全合理；以前顺手把
+   * runSubtask 也拦了，结果是「子任务：开」的按钮亮着却调不动。
+   * 报错里点明「不要用 runCommand 绕过」，否则模型会改去跑命令改文件。 */
+  if (c.planMode === 'readOnly' && (tool === 'insertText' || tool === 'saveText' || tool === 'createFile')) {
     return {
       allowed: false,
       reason: '计划模式（计划内只读）正在生效：本轮只能调研与出计划，' + tool + ' 被拦截。' +
         '不要改用 runCommand 绕过；请把这次改动写进计划，等你确认后再执行。'
     };
-  }
-  if ((tool === 'insertText' || tool === 'saveText' || tool === 'createFile') && c.readOnly) {
-    return { allowed: false, reason: '只读模式（win7Agent.constraints.readOnly = true），禁止写入或新建文件' };
   }
   if (tool === 'readFile' || tool === 'importFile') {
     const rel = String(args.path || '');
