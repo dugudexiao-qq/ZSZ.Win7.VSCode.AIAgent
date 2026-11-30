@@ -1987,8 +1987,12 @@
         /* 徽章直接显示当前在用的模型名：比 "key ok" 有用——一眼知道这次
          * 请求会打到哪个模型。没配 Key 才退回提示文字。 */
         var modelName = String(msg.model || '').trim();
+        /* v1.15.4：以前这里只写模型名，输了 Key 也看不出「到底存上没有」——
+         * 用户以为没保存，其实已经存了。现在明确写出 Key 状态，并在悬停里
+         * 给出指纹（头尾几位），既能确认是哪一把，又不把整串 key 摆在屏幕上。 */
         if (msg.hasKey || msg.localEndpoint) {
-          keyState.textContent = modelName || '未指定模型';
+          var keyWord = msg.hasKey ? 'Key 已配置' : '本地端点';
+          keyState.textContent = (modelName ? modelName + ' · ' : '') + keyWord;
           keyState.className = 'badge ok';
         } else {
           keyState.textContent = '未配置 Key';
@@ -1996,7 +2000,9 @@
         }
         keyPresent = Boolean(msg.hasKey || msg.localEndpoint);
         keyState.title = keyPresent
-          ? (modelName ? modelName + ' · ' : '') + msg.baseUrl + '（点击诊断连接）'
+          ? (modelName ? modelName + ' · ' : '') + (msg.baseUrl || '（未设置服务地址）') +
+            (msg.keyHint ? '｜Key ' + msg.keyHint : (msg.localEndpoint ? '｜本地端点不需要 Key' : '')) +
+            '（点击诊断连接）'
           : '还没有配置 API Key（点击设置；本地端点可留空）';
         /* 用户改了一处设置、另一处 scope 还压着它时，光显示生效值会让人以为
          * 「改了没用」。把谁在生效、谁没生效写进悬停提示。 */

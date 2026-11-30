@@ -564,6 +564,8 @@ class ChatViewProvider {
     this._post({
       type: 'state',
       hasKey: Boolean(key),
+      /* v1.15.4：不显示 key 本身，只给指纹，让用户能确认"确实存进去了"。 */
+      keyHint: key ? runtime.apiKeyFingerprint(key) : '',
       memory: this._memoryState(),
       localEndpoint: config.localEndpoint,
       model: config.model,

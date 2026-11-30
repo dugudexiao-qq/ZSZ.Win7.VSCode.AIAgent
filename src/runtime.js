@@ -560,11 +560,57 @@ async function getApiKey() {
   }
 }
 
+/* v1.15.4：key 只允许可打印 ASCII（RFC 7230 的 header 字符集）。
+ * 中文、全角空格、零宽字符、换行都会让 Node 在 HTTP 层抛 ERR_INVALID_CHAR，
+ * 请求根本发不出去——而报错文本看起来像网络问题，用户会一直怀疑服务地址。
+ * 这里在保存那一刻就挡住，并把清洗后的结果返回给调用方展示指纹。 */
+function normalizeApiKey(raw) {
+  const text = String(raw === undefined || raw === null ? '' : raw);
+  /* 首尾空白（含全角空格 U+3000、不换行空格 U+00A0）一律去掉：
+   * 复制粘贴时最常见的就是这类"看不见的字符"。 */
+  const trimmed = text.replace(/^[\s\u00a0\u3000]+|[\s\u00a0\u3000]+$/g, '');
+  const bad = [];
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) { bad.push({ at: i, ch: trimmed[i], code: code }); }
+  }
+  return { value: trimmed, bad: bad };
+}
+
 async function setApiKey(key) {
   memoryKey = key;
   if (!ctx) { return false; }
   try { await ctx.secrets.store(SECRET_KEY, key); return true; }
   catch (e) { log('SecretStorage.store failed, key kept in memory only: ' + e.message); return false; }
+}
+
+/* 保存前的校验：返回 { ok, cleaned, reason }。
+ * ok=false 时 reason 已经是可以直接给用户看的中文句子。 */
+function validateApiKey(raw) {
+  const norm = normalizeApiKey(raw);
+  if (!norm.value) {
+    return { ok: false, cleaned: '', reason: 'Key 是空的（本地模型服务可以留空，但那就别设置 key）' };
+  }
+  if (norm.bad.length) {
+    const first = norm.bad[0];
+    const shown = first.code === 0x20 ? '空格' : '「' + first.ch + '」';
+    return {
+      ok: false,
+      cleaned: norm.value,
+      reason: 'Key 第 ' + (first.at + 1) + ' 个字符是' + shown + '（U+' +
+        first.code.toString(16).toUpperCase().padStart(4, '0') + '），HTTP 请求头不允许非 ASCII 字符，' +
+        '这样的 key 会被直接拒绝。请重新复制，注意不要带上中文标点或全角空格。'
+    };
+  }
+  return { ok: true, cleaned: norm.value, reason: '' };
+}
+
+/* 给面板看的指纹：只露头尾，用来确认"存的确实是这一把"，而不是把 key 显示出来。 */
+function apiKeyFingerprint(key) {
+  const v = String(key || '');
+  if (!v) { return ''; }
+  if (v.length <= 10) { return v.slice(0, 2) + '…' + v.slice(-2) + '（' + v.length + ' 字符）'; }
+  return v.slice(0, 4) + '…' + v.slice(-4) + '（' + v.length + ' 字符）';
 }
 
 async function clearApiKey() {
@@ -705,6 +751,8 @@ module.exports = {
   getEffectivePrompt,
   getApiKey,
   setApiKey,
+  validateApiKey,
+  apiKeyFingerprint,
   clearApiKey,
   isWriteMode,
   setWriteMode,

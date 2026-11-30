@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.3-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
+[![Version](https://img.shields.io/badge/version-1.15.4-blue)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -47,9 +47,9 @@
 
 每个版本都有对应的 Release（发行版），附件即离线安装包：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.3** 的附件 `zsz-win7-vscode-aiagent-1.15.3.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.15.3](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.3/zsz-win7-vscode-aiagent-1.15.3.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.3.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.4** 的附件 `zsz-win7-vscode-aiagent-1.15.4.vsix`（约 200 KB）
+   （直链：[Releases/download/v1.15.4](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.4/zsz-win7-vscode-aiagent-1.15.4.vsix)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.4.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -160,7 +160,7 @@ feed 的内容很宽松，认这三种形态之一即可：
 | `subtaskMode` / `taskCheck` | false / true | 子任务模式 / 完成自检 |
 | `planMode` | off | 计划模式：off 直接执行 / on 先计划再动手（写前交改动申请）/ readOnly 计划内只读 |
 | `prewarmFileIndex` | true | 面板空闲时预热 @ 文件索引；超大仓库可关掉，改为首次打 @ 才扫 |
-| ~~`constraints.confirmWrite`~~ | — | v1.15.3 已取消：给了「可写」就是授权，写文件不再逐次确认 |
+| ~~`constraints.confirmWrite`~~ | — | v1.15.4 已取消：给了「可写」就是授权，写文件不再逐次确认 |
 | `stream` / `confirmTimeoutMs` | false / 120000 | 打字机显示（本地回放）/ 确认弹窗超时 |
 | `scheduledUnattended` | true | 定时任务无人值守：确认弹窗改按推荐自动执行 |
 | `sessions` / `autoLearn` | - / true | 会话保留配置 / 自动经验学习 |
@@ -187,6 +187,12 @@ feed 的内容很宽松，认这三种形态之一即可：
   - **5 个按钮并成 3 个**：`权限`（只读 / 可写 / 先计划 / 计划只读，点一下选最终状态）、`命令确认`（开/关）、`子任务`。原来「写入：只读」和「计划：只读」两个都叫只读，用户分不清谁管谁。
   - **写入确认彻底取消**：给了「可写」就是授权，写文件不再逐次弹窗——授权之后再问一遍同一件事没有意义。要逐次把关请用「权限 → 先计划」，那才是先看要改什么再放行。
   - **修正三处互相矛盾**：计划只读不再连带拦 `runSubtask`（子任务只读，计划阶段正该用它调研）；报错按「全局只读 > 计划只读」排序，不再暗示确认一下就能写；计划开与写确认的先后在提示词里写死（先 change 申请，再落盘）。
+- **v1.15.4**：**修好「输了 Key 看不到、模型也访问不了」**。
+  - 根因：Key 里混进中文标点、全角空格或换行时，Node 会在建 HTTP 请求那一步抛 `ERR_INVALID_CHAR`——请求根本没发出去，而错误被归到网络问题，用户只会去查服务地址。另外面板徽标以前只写模型名，看不出 Key 到底存没存上。
+  - 保存时校验：只接受可打印 ASCII，首尾的全角空格自动去掉；中间夹非法字符会直接告诉你「第 N 个字符是「错」（U+9519）」。
+  - 请求前兜底：旧版本存下的脏 key 会被拦住并给出人话错误，不再伪装成网络故障。
+  - 面板可见：徽标改成「模型名 · Key 已配置」，悬停显示指纹（`sk-1…cdef（19 字符）`），既不暴露整串 key，又能确认存的是哪一把。
+  - 新增 `npm run check:key`：8 个场景覆盖对 key / 错 key / 本地端点 / 三种非法字符 / 保存前校验 / 指纹。
 - **v1.15.2**：**启动轻量化（体检：activate 约 95ms，重的是三处可推迟的工作）**。
   - **设置体检不再占启动路径**：它要读三四个 settings.json 并解析，现在推迟到面板首次可见（或在后台时等窗口获得焦点）后 2.5 秒再做，只跑一次。
   - **@ 文件索引改为空闲预热**：以前面板一挂载就扫全工作区，大仓库里这是"打开就卡一下"的主因。现在首屏画完后 800ms 才扫；超大仓库可在设置里关掉 `prewarmFileIndex`，只在第一次打 @ 时扫。

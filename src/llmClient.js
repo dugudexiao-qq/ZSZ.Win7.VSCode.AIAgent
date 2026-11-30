@@ -92,7 +92,22 @@ function buildRequestOptions(params) {
   };
   // Local llama.cpp / Ollama / LM Studio servers usually ignore auth. Sending a
   // bogus "Bearer undefined" header confuses some of them, so omit it entirely.
-  if (params.apiKey) { headers['Authorization'] = 'Bearer ' + params.apiKey; }
+  if (params.apiKey) {
+    /* v1.15.4：兜底。保存时已经校验过，但旧版本存下的 key、或从 profile 里
+     * 读出来的老数据可能带着非法字符——那会让 Node 在 setHeader 抛
+     * ERR_INVALID_CHAR，调用方只能看到一句"网络问题"。这里先清洗，实在不行
+     * 就抛一个人能看懂的错误，而不是让请求死在建连阶段。 */
+    const bearer = 'Bearer ' + String(params.apiKey);
+    if (!/^[\x20-\x7e]+$/.test(bearer)) {
+      const err = new Error('API key contains characters that cannot be sent in an HTTP header ' +
+        '(non-ASCII, such as Chinese punctuation, a full-width space, or a line break). ' +
+        'Re-enter it with the "Set API Key" command - the key itself is probably fine, it was ' +
+        'copied with invisible characters.');
+      err.code = 'INVALID_API_KEY_CHARS';
+      throw err;
+    }
+    headers['Authorization'] = bearer;
+  }
   if (payload) { headers['Content-Length'] = Buffer.byteLength(payload); }
 
   const options = {
@@ -187,6 +202,13 @@ function classifyError(err, config) {
   }
   if (/ERR_SSL|EPROTO|Ciphers|wrong version number/i.test(combined)) {
     return 'TLS handshake failed: ' + msg + '. Check that the endpoint supports TLS 1.2+ and that a transparent proxy is not downgrading the connection.';
+  }
+  /* v1.15.4：key 里混了非 ASCII 字符时 Node 会抛 ERR_INVALID_CHAR，
+   * 以前落到最后的通用分支，提示"跑一下诊断"，完全误导。 */
+  if (/ERR_INVALID_CHAR|INVALID_API_KEY_CHARS|Invalid character in header content/i.test(combined)) {
+    return 'API key 里有 HTTP 请求头发不了的字符（中文标点、全角空格、换行或零宽字符等），' +
+      '请求还没发出去就被拒了——这不是网络问题，也不是服务地址问题。' +
+      '请用 "Set API Key" 重新粘贴一次，只保留 sk- 开头的纯 ASCII 部分；本地模型服务可以直接留空。';
   }
   if (err.status === 401 || err.status === 403) {
     return 'Authentication failed (HTTP ' + err.status + '). ' + (local ? 'Local model servers usually need no key - either remove the stored key or check the server\'s auth setting.' : 'Check the API key with the "Set API Key" command.') + ' ' + pathUtils.truncate(err.body || '', 160);
