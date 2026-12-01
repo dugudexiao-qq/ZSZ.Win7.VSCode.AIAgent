@@ -2086,7 +2086,8 @@ async function main() {
   const mentionReply = events.slice(beforeMention).filter(function (e) { return e.type === 'mentionFiles'; }).pop();
   assert.ok(mentionReply, 'host must answer a mentionQuery');
   assert.strictEqual(mentionReply.error, undefined, 'the fresh index must not fail: ' + mentionReply.error);
-  assert.deepStrictEqual(mentionReply.files.slice().sort(), ['README.md', 'src/index.js', 'src/util.js'],
+  /* v1.15.7：清单里也带目录（src/），排在文件前面。 */
+  assert.deepStrictEqual(mentionReply.files.slice().sort(), ['README.md', 'src/', 'src/index.js', 'src/util.js'],
     'got: ' + JSON.stringify(mentionReply),
     'the first @ must see every real file and skip node_modules');
   assert.strictEqual(mentionReply.truncated, false);

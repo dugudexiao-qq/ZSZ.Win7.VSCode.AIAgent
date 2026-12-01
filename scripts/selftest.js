@@ -411,6 +411,41 @@ try {
       'the constraint summary must say writes go straight through');
   });
 
+  /* ---- @ 里也要能选目录（v1.15.7） ---- */
+  check('the file index lists directories too, marked by a trailing slash', async function () {
+    const { walkWorkspace } = require('../src/fileIndex');
+    const tree = {
+      '/r': [['src', 2], ['README.md', 1], ['node_modules', 2]],
+      '/r/src': [['a.js', 1], ['utils', 2]],
+      '/r/src/utils': [['b.js', 1]]
+    };
+    const readDirectory = async (u) => tree[u.path] || [];
+    const joinPath = (u, name) => ({ path: u.path + '/' + name });
+    const out = await walkWorkspace([{ path: '/r' }], readDirectory, joinPath, {});
+    const dirs = out.files.filter((x) => x.slice(-1) === '/');
+    assert.deepStrictEqual(dirs, ['src/', 'src/utils/'],
+      'every readable directory must be referenceable');
+    assert.ok(out.files.indexOf('node_modules/') === -1, 'the skip list still applies to directories');
+    assert.ok(out.dirCount === 2, 'the count must be reported for the panel hint');
+    /* 没有尾随斜杠的条目必须是文件——这是前后端唯一的区分依据。 */
+    out.files.forEach(function (f) {
+      if (f.slice(-1) !== '/') {
+        assert.ok(/\.[A-Za-z0-9]+$/.test(f), 'a non-directory entry must look like a file: ' + f);
+      }
+    });
+  });
+
+  check('directories sort before files so a folder can be picked without scrolling', async function () {
+    const { walkWorkspace } = require('../src/fileIndex');
+    const tree = {
+      '/r': [['aa', 1], ['zz', 2]],
+      '/r/zz': [['deep.txt', 1]]
+    };
+    const out = await walkWorkspace([{ path: '/r' }], async (u) => tree[u.path] || [],
+      (u, n) => ({ path: u.path + '/' + n }), {});
+    assert.strictEqual(out.files[0], 'zz/', 'a directory outranks a same-level file');
+  });
+
   /* ---- file import ---- */
 
   check('text decoding handles UTF-8 BOM, UTF-16 LE and GBK', function () {
@@ -1161,8 +1196,10 @@ try {
     const joinPath = function (uri, name) { return uri + '/' + name; };
 
     const res = await fi.walkWorkspace(['/root'], readDirectory, joinPath, {});
-    assert.deepStrictEqual(res.files, ['a.md', 'b.txt', 'src/deep/x.js', 'src/main.js'],
-      'must list real files, skip node_modules/.git, sort by path');
+    /* v1.15.7：目录也进清单（尾随斜杠），且排在文件前面。 */
+    assert.deepStrictEqual(res.files,
+      ['src/', 'src/deep/', 'a.md', 'b.txt', 'src/deep/x.js', 'src/main.js'],
+      'must list real files and directories, skip node_modules/.git, directories first');
     assert.strictEqual(res.truncated, false);
 
     const capped = await fi.walkWorkspace(['/root'], readDirectory, joinPath, { maxFiles: 2 });
@@ -1192,7 +1229,8 @@ try {
     };
     const index = fi.createFileIndex(fakeVscode, { ttlMs: 60000 });
     const first = await index.collect(false);
-    assert.strictEqual(first.files.length, 4);
+    /* v1.15.7：清单里还包含目录（src/ 与 src/deep/），共 6 项。 */
+    assert.strictEqual(first.files.length, 6);
     const firstCalls = calls;
     await index.collect(false);
     assert.strictEqual(calls, firstCalls, 'a warm cache must not walk the tree again');

@@ -198,21 +198,54 @@ check('typing @ shows an immediate, visible hint (not a silent no-op)', function
 });
 
 check('host reply repaints the list even though the popup was empty before', function () {
-  hostMessage({ type: 'mentionFiles', files: ['app.js', 'index.html', 'src/main.js'] });
+  hostMessage({ type: 'mentionFiles', files: ['app.js', 'index.html', 'src/main.js', 'src/', 'src/utils/'] });
   const box = mentionBox();
   assert.strictEqual(box.hidden, false);
-  assert.deepStrictEqual(itemTexts(box), ['app.js', 'index.html', 'src/main.js'], 'all files listed for an empty query');
+  assert.deepStrictEqual(itemTexts(box), ['app.js', 'index.html', 'src/main.js', '目录src/', '目录src/utils/'],
+    'all files and directories are listed for an empty query');
 });
 
 check('typing filters, arrow keys move, Enter inserts @relative-path', function () {
   typeText('@src');
   let box = mentionBox();
-  assert.deepStrictEqual(itemTexts(box), ['src/main.js'], 'query narrows to the one match');
+  assert.deepStrictEqual(itemTexts(box), ['目录src/', '目录src/utils/', 'src/main.js'],
+    'directories come before files, so a folder can be picked on its own');
   input.selectionStart = 4;
+  /* 第 1、2 项是两个目录，第 3 项才是文件：验证能精确落到文件上。 */
+  fire(input, 'keydown', { preventDefault: function () {}, key: 'ArrowDown', target: input });
+  fire(input, 'keydown', { preventDefault: function () {}, key: 'ArrowDown', target: input });
   fire(input, 'keydown', { preventDefault: function () {}, key: 'Enter', target: input });
   assert.strictEqual(input.value, '@src/main.js ', 'selection must be inserted with a trailing space');
   box = mentionBox();
   assert.strictEqual(box.hidden, true, 'popup closes after insertion');
+});
+
+check('a directory can be picked on its own, and is marked as a directory', function () {
+  /* v1.15.7：用户常常只想指定一个文件夹，而不是逐个文件。目录项带「目录」
+   * 标签，选中后插入 @path/（尾随斜杠是"这是目录"的约定）。 */
+  input.value = '';
+  typeText('@src/utils');
+  const box = mentionBox();
+  assert.strictEqual(box.hidden, false);
+  assert.deepStrictEqual(itemTexts(box), ['目录src/utils/'], 'the directory is the only match');
+
+  const first = box.children[0];
+  assert.ok(/dir/.test(first.className), 'a directory row must carry the dir class for styling');
+  assert.ok(first.children.some(function (c) { return c.className === 'mention-tag' && c.textContent === '目录'; }),
+    'a directory row must show the 目录 tag');
+
+  fire(input, 'keydown', { preventDefault: function () {}, key: 'Enter', target: input });
+  assert.strictEqual(input.value, '@src/utils/ ', 'a directory must be inserted WITH its trailing slash');
+  assert.strictEqual(box.hidden, true);
+});
+
+check('a directory is never mistaken for a file of the same name', function () {
+  input.value = '';
+  typeText('@src/');
+  const box = mentionBox();
+  const texts = itemTexts(box);
+  assert.ok(texts.indexOf('目录src/') !== -1, 'src/ must be listed: ' + texts.join(', '));
+  assert.ok(texts.indexOf('src/main.js') !== -1, 'its files are still listed separately');
 });
 
 check('Chinese text before @ triggers; email-like @ does not', function () {

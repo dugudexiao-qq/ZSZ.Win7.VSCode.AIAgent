@@ -175,7 +175,10 @@ function compileSystemPrompt(params) {
     '- 命令读文件时中文若显示为乱码（如「涓讳俊鍙」），是编码问题不是文件损坏：PowerShell 用 Get-Content -Encoding UTF8，cmd 先执行 chcp 65001。优先用 readFile 工具，它没有编码问题。\n' +
     '- 命令里的字符串拼接一律用单引号（如 \'TOTAL=\' + $n），PowerShell 不用反斜杠转义双引号，写 \\\" 会直接语法错误。\n' +
     '- 读文件/列目录/取当前文件/导入文件：readFile / listFiles / getActiveFile / importFile，这几个工具的路径才必须是工作区内相对路径。\n' +
-    '- 用户消息中以 @ 开头的路径（如 @src/app.js）是用户手动引用的工作区文件，需要其内容时用 readFile 读取，路径就是 @ 后面的部分。'
+    '- 用户消息中以 @ 开头的路径（如 @src/app.js）是用户手动引用的工作区文件，需要其内容时用 readFile 读取，路径就是 @ 后面的部分。\n' +
+    '- **@ 后面以 / 结尾的是目录**（如 @src/utils/），不是文件：这是用户指定"看这个目录"，' +
+    '不要用 readFile 读它（会失败），先用 listFiles 列出内容再按需读关键文件；' +
+    '用户没有要求逐个读时，先概括目录结构与用途，不要一口气读完所有文件。'
   );
   // Subtask mode is opt-out. Advertise the tool only when enabled, but always
   // state the boundary so a model that guesses the tool name learns why it was

@@ -1353,6 +1353,32 @@ textarea.qedit { margin-bottom: 3px; font-size: 11px; }
   outline-offset: -1px;
 }
 .mention-item::before { content: "@ "; color: var(--vscode-descriptionForeground, inherit); opacity: .8; }
+
+/* 目录候选（v1.15.7）：前面挂一个「目录」小标签。只靠路径末尾那个斜杠
+ * 区分不够——11px 等宽字里一眼看不出，选错了发给模型的东西完全不同。 */
+.mention-item.dir {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+}
+.mention-item.dir::before { content: ""; }
+.mention-tag {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  font-family: var(--vscode-font-family, inherit);
+  font-size: 9px;
+  line-height: 13px;
+  color: var(--c-accent);
+  border: 1px solid var(--c-accent);
+  border-radius: 3px;
+}
+.mention-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mention-item.dir .mention-path::before { content: "@"; opacity: .8; margin-right: 1px; }
 .mention-retry {
   padding: 3px 8px 5px;
   font-size: 11px;
