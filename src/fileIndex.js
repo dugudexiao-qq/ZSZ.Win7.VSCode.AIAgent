@@ -93,6 +93,12 @@ async function walkWorkspace(roots, readDirectory, joinPath, options) {
       } else if (type === DIRECTORY) {
         if (isSkippedDir(name)) { continue; }
         if (cur.depth + 1 > maxDepth) { truncated = true; continue; }
+        /* v1.15.7：目录本身也是可引用的目标。用户经常只想说「看这个文件夹」，
+         * 而不是逐个文件点一遍。用尾随斜杠作为唯一区分标记——文件路径不可能
+         * 以 / 结尾，所以不需要额外的类型字段，前后端都能一眼分辨。 */
+        if (opts.includeDirs !== false) {
+          out.push(cur.prefix + name + '/');
+        }
         subdirs.push({
           uri: joinPath(cur.uri, name),
           prefix: cur.prefix + name + '/',
@@ -105,8 +111,20 @@ async function walkWorkspace(roots, readDirectory, joinPath, options) {
     for (let j = 0; j < subdirs.length; j++) { queue.push(subdirs[j]); }
   }
 
-  out.sort(byLowerPath);
-  return { files: out, truncated: truncated, scannedDirs: scannedDirs };
+  /* 目录排在文件前面（同一父目录下），方便用户"先看到文件夹"。
+   * 仍然整体按路径排序，只是目录优先一级。 */
+  out.sort(function (a, b) {
+    var ad = a.slice(-1) === '/' ? 0 : 1;
+    var bd = b.slice(-1) === '/' ? 0 : 1;
+    if (ad !== bd) { return ad - bd; }
+    return byLowerPath(a, b);
+  });
+  return {
+    files: out,
+    dirCount: out.filter(function (x) { return x.slice(-1) === '/'; }).length,
+    truncated: truncated,
+    scannedDirs: scannedDirs
+  };
 }
 
 /**
@@ -117,7 +135,7 @@ async function walkWorkspace(roots, readDirectory, joinPath, options) {
 function createFileIndex(vscode, options) {
   const opts = options || {};
   const ttl = opts.ttlMs || CACHE_TTL_MS;
-  let cache = { at: 0, files: [], truncated: false, reason: '' };
+  let cache = { at: 0, files: [], dirCount: 0, truncated: false, reason: '' };
 
   async function collect(force) {
     if (!force && cache.at && (Date.now() - cache.at) < ttl) { return cache; }
@@ -125,7 +143,7 @@ function createFileIndex(vscode, options) {
     const folders = (vscode.workspace && vscode.workspace.workspaceFolders) || [];
     if (!folders.length) {
       /* 不缓存「没有工作区」：用户紧接着打开文件夹时，下一次 @ 必须立刻看到文件。 */
-      cache = { at: 0, files: [], truncated: false, reason: 'no-folder' };
+      cache = { at: 0, files: [], dirCount: 0, truncated: false, reason: 'no-folder' };
       return cache;
     }
 
@@ -140,6 +158,7 @@ function createFileIndex(vscode, options) {
       /* 空结果同样不缓存：可能是刚打开窗口、目录还没挂上，下次 @ 重新走一遍。 */
       at: result.files.length ? Date.now() : 0,
       files: result.files,
+      dirCount: result.dirCount || 0,
       truncated: result.truncated,
       reason: result.files.length ? '' : 'empty'
     };
@@ -147,7 +166,7 @@ function createFileIndex(vscode, options) {
   }
 
   function invalidate() {
-    cache = { at: 0, files: [], truncated: false, reason: '' };
+    cache = { at: 0, files: [], dirCount: 0, truncated: false, reason: '' };
   }
 
   return { collect: collect, invalidate: invalidate };

@@ -981,7 +981,13 @@ class ChatViewProvider {
         const rel = vscode.workspace.asRelativePath(vscode.Uri.file(raw), false);
         // 工作区外 asRelativePath 会退回绝对路径或带 .. ——一律不接受
         if (rel && rel.indexOf('..') !== 0 && !/^[A-Za-z]:[\\/]/.test(rel) && !/^\\\\/.test(rel)) {
-          return rel.replace(/\\/g, '/');
+          let out = rel.replace(/\\/g, '/');
+          /* 拖进来的是目录：索引用尾随斜杠标记，这里补上，语义才一致。 */
+          try {
+            const st = await vscode.workspace.fs.stat(vscode.Uri.file(raw));
+            if (st && st.type === 2 && out.slice(-1) !== '/') { out += '/'; }
+          } catch (err) { /* 读不到就按原样返回 */ }
+          return out;
         }
       } catch (err) { /* 继续按文件名找 */ }
     }
@@ -990,6 +996,13 @@ class ChatViewProvider {
     /* 同一份索引，不再单独跑一遍 findFiles：清单更全，也不用重复遍历。 */
     const index = await this._mentionIndex.collect();
     const lower = name.toLowerCase();
+    /* v1.15.7：索引里的目录带尾随斜杠。拖进来的是目录时，优先匹配目录项，
+     * 否则会命中同名的文件（或干脆只给出裸名字，让模型去猜）。 */
+    const asDir = index.files.find(function (rel) {
+      const rl = rel.toLowerCase();
+      return rl.slice(-1) === '/' && (rl === lower + '/' || rl.endsWith('/' + lower + '/'));
+    });
+    if (asDir) { return asDir; }
     const hit = index.files.find(function (rel) {
       const rl = rel.toLowerCase();
       return rl === lower || rl.endsWith('/' + lower);

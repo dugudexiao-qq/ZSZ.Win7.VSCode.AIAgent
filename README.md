@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.6-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.15.7-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.7**：**@ 引用可以只选文件夹**。
+  - 以前 @ 只能选文件，想指定一个目录只能逐个点文件。现在文件索引同时收集目录，**路径末尾带 / 的就是目录**。
+  - 目录项在候选列表里有「目录」标签（不是只靠那个斜杠区分），并排在文件前面；输入前缀时目录额外加权，打 `@src` 会先出现 `src/`，不会被一堆 `src/xxx` 淹没。
+  - 选中目录插入 `@src/utils/`。提示词明确告诉模型：以 / 结尾的引用是目录，要用 listFiles 展开、不要用 readFile 硬读；用户没要求时先概括结构，别一口气读完。
+  - 拖拽目录进输入框也识别为目录，不再误判成同名文件。
 - **v1.15.6**：**GitCode 发行版补齐，并把「发版」这件事接回正轨**。
   - 现象：GitCode 的 Release 停在 v1.13.1，v1.13.2 ~ v1.15.5 共 17 个版本一个都没有；tag 也完全没有。
   - 根因：v1.14 之后我只用 GitHub API 手动发版，从没跑过仓库里本来就有的 \`publish-release.js\`（它支持双端发布）；分支推了、tag 和 release 都没跟着走。

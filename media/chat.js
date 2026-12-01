@@ -1753,26 +1753,29 @@
     if (!q) { return 1; }
     var p = path.toLowerCase();
     var qi = q.toLowerCase();
+    /* 目录加一点点权重：输入 "src" 时 src/ 应该排在 src/app.js 之前，
+     * 因为用户打前缀多半就是在挑那个目录。 */
+    var dirBoost = path.slice(-1) === '/' ? 8 : 0;
     var idx = p.indexOf(qi);
-    if (idx === 0) { return 100 - p.length / 1000; }
-    if (idx > 0) { return 60 - idx - p.length / 1000; }
+    if (idx === 0) { return 100 - p.length / 1000 + dirBoost; }
+    if (idx > 0) { return 60 - idx - p.length / 1000 + dirBoost; }
     var pi = 0;
     for (var k = 0; k < qi.length; k++) {
       pi = p.indexOf(qi.charAt(k), pi);
       if (pi === -1) { return -1; }
       pi++;
     }
-    return 20 - qi.length;
+    return 20 - qi.length + (path.slice(-1) === '/' ? 4 : 0);
   }
 
   function mentionHintText() {
     if (!mentionReady) { return '正在读取工作区文件…'; }
     if (mentionError) { return '文件清单读取失败：' + mentionError; }
-    if (!mentionFiles.length) { return '工作区里没有可引用的文件（先打开一个文件夹）'; }
+    if (!mentionFiles.length) { return '工作区里没有可引用的文件或目录（先打开一个文件夹）'; }
     if (mentionTruncated) {
-      return '没有匹配的文件（已索引前 ' + mentionTotal + ' 个，可用更具体的片段再试）';
+      return '没有匹配的文件或目录（已索引前 ' + mentionTotal + ' 项，可用更具体的片段再试）';
     }
-    return '没有匹配的文件（共 ' + mentionTotal + ' 个可引用文件）';
+    return '没有匹配的文件或目录（共 ' + mentionTotal + ' 项可引用）';
   }
 
   /* 清单是宿主自己遍历出来的，卡住/为空时给一个显式重试入口——
@@ -1817,16 +1820,30 @@
       return;
     }
     mentionItems.forEach(function (p, idx) {
+      /* v1.15.7：目录以 / 结尾。给一个明显的视觉区分，否则用户以为自己点了
+       * 一个文件，实际引用的是整个目录——两者发给模型的东西完全不同。 */
+      var isDir = p.slice(-1) === '/';
       var it = document.createElement('div');
-      it.className = 'mention-item' + (idx === mentionSel ? ' sel' : '');
-      it.textContent = p;
+      it.className = 'mention-item' + (isDir ? ' dir' : '') + (idx === mentionSel ? ' sel' : '');
+      if (isDir) {
+        var tag = document.createElement('span');
+        tag.className = 'mention-tag';
+        tag.textContent = '目录';
+        var name = document.createElement('span');
+        name.className = 'mention-path';
+        name.textContent = p;
+        it.appendChild(tag);
+        it.appendChild(name);
+      } else {
+        it.textContent = p;
+      }
       it.addEventListener('mousedown', function (e) { e.preventDefault(); applyMention(idx); });
       mentionEl.appendChild(it);
     });
     if (mentionTruncated) {
       var foot = document.createElement('div');
       foot.className = 'mention-empty';
-      foot.textContent = '已索引前 ' + mentionTotal + ' 个文件（跳过 node_modules/.git）';
+      foot.textContent = '已索引前 ' + mentionTotal + ' 项（文件 + 目录，跳过 node_modules/.git）';
       mentionEl.appendChild(foot);
     }
   }
