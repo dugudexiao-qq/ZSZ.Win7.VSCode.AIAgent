@@ -1183,11 +1183,23 @@ class ChatViewProvider {
         scheduled: info.scheduled,
         queuedAt: Date.now()
       };
-      this._autoPending.push(item);
+      /* v1.15.8：定时任务到点就是"现在该跑了"，不该排在手填的待发送后面。
+       * 默认状态下定时任务在清单最底部（seq = NET_SEQ_BASE + index），因为它们
+       * 是未来才发生的事；可一旦到点，这个理由就消失了——它比其他还在等的条目
+       * 更紧急，所以插到待执行队列最前面，当前这一轮结束立刻执行。
+       * 多条同时到点时保持各自的到点先后（后到的排在前一条之后）。 */
+      const firstFuture = this._autoPending.findIndex(function (p) {
+        return Number(p.scheduled) > info.scheduled;
+      });
+      if (firstFuture < 0) {
+        this._autoPending.push(item);
+      } else {
+        this._autoPending.splice(firstFuture, 0, item);
+      }
       runtime.savePendingRuns(this._autoPending);
       this.postAutoQueue();
-      this._post({ type: 'notice', text: '[定时] 正在回复中，定时任务已排队，这一轮结束立即执行（等待 ' +
-        this._autoPending.length + ' 条；可在面板上撤销 / 调顺序）' }, false);
+      this._post({ type: 'notice', text: '[定时] 正在回复中，定时任务已到点，已插到待执行队列最前：' +
+        '这一轮结束立即执行（队列共 ' + this._autoPending.length + ' 条；可在面板上撤销 / 调顺序）' }, false);
       return Promise.resolve(false);
     }
     return this._handleSend(body, null, info);

@@ -1649,8 +1649,9 @@ async function main() {
   const queuedRun = await registeredProvider.runScheduled('排队等这一轮结束的那条', { at: Date.now() });
   assert.strictEqual(queuedRun, false, 'a busy session must not start a second run');
   assert.strictEqual(registeredProvider._autoPending.length, 1, 'the scheduled task must wait, not disappear');
-  assert.ok(events.some(function (e) { return e.type === 'notice' && /排队/.test(e.text || ''); }),
-    'the user must be told the scheduled task is waiting');
+  assert.ok(events.some(function (e) { return e.type === 'notice' && /待执行队列最前/.test(e.text || ''); }),
+    'the user must be told the due task jumped to the front of the queue: ' +
+    JSON.stringify(events.filter(function (e) { return e.type === 'notice'; }).map(function (e) { return e.text; })));
   registeredProvider._busy = false;
   events.length = 0;
   scriptedResponses.push('排队的那条也跑完了。');
