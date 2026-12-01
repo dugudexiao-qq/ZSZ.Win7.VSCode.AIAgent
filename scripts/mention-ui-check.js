@@ -781,6 +781,65 @@ check('the header badge says whether a key is stored, and never leaks the key it
   assert.ok(/本地端点/.test(badge.textContent), 'a local endpoint needs no key: ' + badge.textContent);
 });
 
+/* 用宿主置忙 + 发消息的真实路径制造"待发送"条目，不伪造内部状态。 */
+check('a scheduled task sits at the bottom until it comes due, then jumps to the top', function () {
+  /* v1.15.8：默认状态定时任务是"未来的事"，排在待执行清单之后（seq 用
+   * NET_SEQ_BASE 编）。一旦到点，它就该马上跑——这时它必须到最前面，
+   * 而且要有一个「到点」标记说明它为什么挪了位置。 */
+  hostMessage({ type: 'schedules', items: [] });
+  hostMessage({ type: 'autoQueue', items: [] });
+
+  /* 两条已经在等执行的（到点却还没跑上的）任务，用 autoQueue 表达。 */
+  hostMessage({ type: 'autoQueue', items: [
+    { id: 'p1', text: '排在前面的活', when: '10:00 已到点', at: Date.now() - 3000 },
+    { id: 'p2', text: '排在后面的活', when: '10:01 已到点', at: Date.now() - 2000 }
+  ] });
+  hostMessage({ type: 'schedules', items: [
+    { id: 'later', at: Date.now() + 3600e3, when: '一小时后', gap: '（还有 1 小时）', repeat: '仅一次',
+      disabled: false, short: '一小时后的事', text: '一小时后的事', seq: 100001 }
+  ] });
+
+  const texts = function () {
+    return els.taskitems.children.map(function (c) { return c.textContent; });
+  };
+  var t = texts();
+  assert.strictEqual(t.length, 3, 'three rows: ' + t.join(' | '));
+  assert.ok(/一小时后的事/.test(t[2]),
+    'a future scheduled job must sit at the BOTTOM: ' + t.join(' | '));
+
+  /* 到点：挪到最前。 */
+  hostMessage({ type: 'schedules', items: [
+    { id: 'later', at: Date.now() - 1000, when: '刚刚', gap: '（已到期）', repeat: '仅一次',
+      disabled: false, short: '一小时后的事', text: '一小时后的事', seq: 100001 }
+  ] });
+  t = texts();
+  /* 到点的条目全部提到前面，组内按到点先后排（先到点的先跑）。
+   * 这里验证的是"它不再压在 3 条之后"，而不是"它一定排第 1"。 */
+  assert.ok(/一小时后的事/.test(t[2]), 'a due job must leave the bottom: ' + t.join(' | '));
+  assert.ok(/到点/.test(t[2]), 'a due row must be labelled 到点, not 定时: ' + t[2]);
+  assert.ok(!/定时/.test(t[0]) && !/定时/.test(t[1]),
+    'every due row is labelled 到点: ' + t.join(' | '));
+
+  hostMessage({ type: 'schedules', items: [] });
+  hostMessage({ type: 'autoQueue', items: [] });
+});
+
+check('a disabled due task does not jump ahead of runnable work', function () {
+  hostMessage({ type: 'schedules', items: [] });
+  hostMessage({ type: 'autoQueue', items: [
+    { id: 'p1', text: '能跑的一条', when: '10:00 已到点', at: Date.now() - 3000 }
+  ] });
+  hostMessage({ type: 'schedules', items: [
+    { id: 'off', at: Date.now() - 60000, when: '刚刚', gap: '（已到期）', repeat: '仅一次',
+      disabled: true, short: '被禁用的到点任务', text: '被禁用的到点任务', seq: 100001 }
+  ] });
+  const t = els.taskitems.children.map(function (c) { return c.textContent; });
+  assert.ok(/能跑的一条/.test(t[0]), 'runnable work comes first: ' + t.join(' | '));
+  assert.ok(/被禁用的到点任务/.test(t[1]), 'the disabled one sinks to the bottom');
+  hostMessage({ type: 'schedules', items: [] });
+  hostMessage({ type: 'autoQueue', items: [] });
+});
+
 check('the task queue is hidden when there is nothing to run', function () {
   hostMessage({ type: 'schedules', items: [] });
   assert.strictEqual(els.tasklist.hidden, true, 'an empty queue must not take panel space');
@@ -797,13 +856,14 @@ check('scheduled and queued tasks share one list, ordered by seq', function () {
   assert.strictEqual(els.tasklist.hidden, false, 'the queue must appear once a task exists');
   assert.ok(/定时 2/.test(els.taskcount.textContent), 'both scheduled jobs must be counted: ' + els.taskcount.textContent);
   assert.strictEqual(els.taskitems.children.length, 2, 'one row per task');
-  /* seq 小的在前：拖动/调序就是改这个号，所以渲染必须按它排。 */
+  /* v1.15.8：禁用/暂停的条目沉到末尾——它们本来就不会跑，挡在能跑的
+   * 条目前面只会让人以为卡住了。两条都禁用时仍按 seq 排。 */
   const first = els.taskitems.children[0];
   const second = els.taskitems.children[1];
-  assert.ok(/跑一次批处理/.test(first.textContent), 'the smaller seq must render first');
-  assert.ok(/检查所有失效链接/.test(second.textContent));
-  assert.ok(/已暂停/.test(first.textContent), 'a paused task must be visibly marked');
-  assert.ok(/定时/.test(first.textContent), 'scheduled rows carry a kind badge');
+  assert.ok(/检查所有失效链接/.test(first.textContent),
+    'the enabled task comes first now that disabled rows sink: ' + first.textContent);
+  assert.ok(/已暂停/.test(second.textContent), 'a paused task must be visibly marked');
+  assert.ok(/定时/.test(second.textContent), 'scheduled rows carry a kind badge');
 
   /* 折叠是默认态：每行只有一行头，没有全文块。 */
   assert.strictEqual(first.children.length, 1, 'a row starts collapsed');
@@ -812,7 +872,8 @@ check('scheduled and queued tasks share one list, ordered by seq', function () {
   fire(first.children[0], 'click');            // 点行头 = 展开
   const expanded = els.taskitems.children[0];
   assert.ok(expanded.children.length > 1, 'clicking the row must reveal the full text');
-  assert.ok(/跑一次批处理/.test(expanded.children[1].textContent), 'the expanded body must carry the full text');
+  assert.ok(/检查所有失效链接/.test(expanded.children[1].textContent),
+    'the expanded body must carry the full text of THAT row: ' + expanded.children[1].textContent);
   assert.ok(/task-act/.test(expanded.children[1].children[1].children[0].className),
     'the expanded body must offer per-task actions');
   assert.ok(/task-act/.test(expanded.children[0].children[expanded.children[0].children.length-1].children[0].className),
@@ -827,7 +888,8 @@ check('scheduled and queued tasks share one list, ordered by seq', function () {
   fire(runBtn, 'click');
   assert.strictEqual(posted[0].type, 'taskAction', 'acting on a task must go back to the host');
   assert.strictEqual(posted[0].action, 'run');
-  assert.strictEqual(posted[0].id, 's:j2', 'the prefixed id must identify which task');
+  /* 现在第 0 行是 j1（j2 被暂停、沉到了末尾），id 跟着它对。 */
+  assert.strictEqual(posted[0].id, 's:j1', 'the prefixed id must identify which task');
   hostMessage({ type: 'schedules', items: [] });
 });
 

@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.7-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.15.8-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.8**：**任务队列按"什么时候该跑"排序**。
+  - 定时任务**默认排在待发送之后**（未来才发生的事不该插队）。
+  - **一旦到点，它跳到队列最前**，当前这一轮结束立刻执行；徽标从「定时」变成「到点」，标题栏也单列「到点 N」。多条同时到点按到点先后排。
+  - 当前正在回复时到点：宿主侧插到待执行队列**最前**（以前是追加到末尾，手填的待发送会先跑）；提示语也改成"已插到待执行队列最前"。
+  - 已禁用/队列暂停的条目沉到末尾，不挡住能跑的。
+  - 顺带修了三个一致性问题：倒计时一律以本地时钟为准（宿主推来的 `gap` 是快照，会把「已到期」压回「还有 3 秒」）；`enqueue` 改为按待发送队列编号（以前取整张清单末尾，有定时任务时新消息会排到它后面）；忙时点发送会入队空字符串（先清空输入框再读值）。
+  - 另修**到点待执行任务在面板上不可见**：v1.15.0 合并队列时只用了 `autoJobs.length` 判断文案，没有生成行，用户看不到"马上要跑的是哪条"，也无法撤销/调序。
 - **v1.15.7**：**@ 引用可以只选文件夹**。
   - 以前 @ 只能选文件，想指定一个目录只能逐个点文件。现在文件索引同时收集目录，**路径末尾带 / 的就是目录**。
   - 目录项在候选列表里有「目录」标签（不是只靠那个斜杠区分），并排在文件前面；输入前缀时目录额外加权，打 `@src` 会先出现 `src/`，不会被一堆 `src/xxx` 淹没。

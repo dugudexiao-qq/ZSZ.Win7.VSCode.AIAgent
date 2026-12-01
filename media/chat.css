@@ -445,6 +445,13 @@ button.author:hover { background: transparent; text-decoration: underline; opaci
   border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
 .task-row.is-once .task-badge { color: var(--c-accent); border-color: var(--c-accent); }
+/* 到点徽标（v1.15.8）：它此刻本该在跑，用警示色把它从"未来任务"里区分出来。
+ * 位置也证明这一点——到点的条目固定排在这张清单的最前面。 */
+.task-badge.due {
+  color: var(--c-warn);
+  border-color: var(--c-warn);
+  font-weight: 600;
+}
 .task-when {
   flex: 0 0 auto;
   font-family: var(--vscode-editor-font-family, monospace);

@@ -67,6 +67,9 @@
 
   /* Locally editable outbound queue. The host session stays one-at-a-time;
    * this queue lets the human keep typing while a reply is still streaming. */
+  /* 与宿主 chatView.js 同一个基准：定时任务的 seq 从此开始，
+   * 保证它们默认排在所有待发送条目之后。 */
+  var NET_SEQ_BASE = 100000;
   var queue = [];
   var queuePaused = false;
   /* 用户亲手点的暂停（v1.15.0）：与「因为报错自动挂起」区分开。以前一轮成功
@@ -464,10 +467,15 @@
         id: 's:' + job.id,
         kind: 'once',
         rawId: job.id,
+        due: Number(job.at) > 0 && Number(job.at) <= Date.now(),
         seq: Number(job.seq) || (i + 1),
         at: Number(job.at) || 0,
         when: job.when || '',
-        gap: job.gap || gapText(job.at, Date.now()),
+        /* v1.15.8：倒计时一律本地算。宿主推来的 gap 是"推送那一刻"的快照，
+         * 面板开着不动时它就是陈旧的；更糟的是任务到点后宿主可能还没重推，
+         * gap 仍写着「还有 3 秒」，把本地的「已到期」压掉。
+         * 没有 at 的条目（罕见）才退回宿主给的文字。 */
+        gap: Number(job.at) > 0 ? gapText(job.at, Date.now()) : (job.gap || ''),
         repeat: job.repeat || '',
         disabled: job.disabled === true,
         text: job.text || job.short || '',
@@ -475,6 +483,27 @@
       });
     });
     var pending = autoJobs.length > 0;
+    /* v1.15.8：到点但还没跑上的定时任务（_autoPending）也要占一行。
+     * v1.15.0 把它们并进这张清单时只用了 length 判断文案，却没有生成行——
+     * 结果这些任务在面板上是隐形的：用户看不到"马上要跑的是哪条"，
+     * 也没法撤销/调顺序，而提示里明明写着"可在面板上撤销"。 */
+    autoJobs.forEach(function (job, i) {
+      rows.push({
+        id: 's:' + job.id,
+        kind: 'once',
+        rawId: job.id,
+        auto: true,
+        due: true,
+        seq: NET_SEQ_BASE - 1000 + i,
+        at: Number(job.at) || Date.now(),
+        when: job.when || '',
+        gap: '（已到点）',
+        repeat: '',
+        disabled: false,
+        text: job.full || job.text || '',
+        short: job.text || job.full || ''
+      });
+    });
     queue.forEach(function (item, i) {
       rows.push({
         id: 'q:' + item.id,
@@ -491,7 +520,29 @@
         queued: true
       });
     });
+    /* v1.15.8：排序分三段，回答"什么时候该跑"这个问题。
+     *
+     *   ① 已到点的待执行项（含到点后仍未跑上的定时任务）——最紧急，排最前，
+     *      组内按到点先后；
+     *   ② 其余条目按 seq（待发送队列在前，定时任务用 NET_SEQ_BASE 排在最后）；
+     *   ③ 已禁用的（比如队列暂停）沉到末尾，别挡住能跑的。
+     *
+     * 原来只有一个 seq 排序：定时任务的 seq 是 100000+index，所以永远在底部
+     * ——默认状态这是对的（未来的事不该插队），但到点之后它们还压在底下，
+     * 用户看不到"马上要跑的就是这条"。 */
+    var now = Date.now();
+    function dueAt(r) {
+      /* 定时任务：有 at 且已到点。待发送队列的条目不参与这一段（at 为 0）。 */
+      return r.kind !== 'queue' && r.at > 0 && r.at <= now;
+    }
     rows.sort(function (a, b) {
+      var ad = a.disabled ? 1 : 0;
+      var bd = b.disabled ? 1 : 0;
+      if (ad !== bd) { return ad - bd; }
+      var aDue = dueAt(a) ? 1 : 0;
+      var bDue = dueAt(b) ? 1 : 0;
+      if (aDue !== bDue) { return bDue - aDue; }
+      if (aDue && bDue && a.at !== b.at) { return a.at - b.at; }
       if (a.seq !== b.seq) { return a.seq - b.seq; }
       return a.id < b.id ? -1 : 1;
     });
@@ -521,12 +572,22 @@
   function paintTaskCounts() {
     var once = 0;
     var queued = 0;
-    taskRows.forEach(function (r) { if (r.kind === 'once') { once += 1; } else { queued += 1; } });
+    var due = 0;
+    taskRows.forEach(function (r) {
+      if (r.kind === 'once') {
+        /* v1.15.8：到点的算"到点"，不算"定时"——它们现在就要跑，
+         * 混在"定时 N"里会让人以为还有一堆未来的事挂在前面。 */
+        if (r.due && !r.disabled) { due += 1; } else { once += 1; }
+      } else {
+        queued += 1;
+      }
+    });
     var parts = [];
+    if (due) { parts.push('到点 ' + due); }
     if (queued) { parts.push('待发送 ' + queued); }
     if (once) { parts.push('定时 ' + once); }
     taskCountEl.textContent = '任务队列' + (parts.length ? ' · ' + parts.join(' · ') : '');
-    taskCountEl.title = '待发送 ' + queued + ' 条，定时任务 ' + once + ' 条';
+    taskCountEl.title = '到点待执行 ' + due + ' 条，待发送 ' + queued + ' 条，定时任务 ' + once + ' 条';
 
     /* 折叠条上的「下一条」：取清单第一条还能跑的，让人一眼知道接下来是什么。 */
     var next = null;
@@ -614,8 +675,13 @@
     head.appendChild(grip);
 
     var badge = document.createElement('span');
-    badge.className = 'task-badge';
-    badge.textContent = row.kind === 'once' ? '定时' : '待发';
+    badge.className = 'task-badge' + (row.due && !row.disabled ? ' due' : '');
+    badge.textContent = row.due && !row.disabled
+      ? '到点'
+      : (row.kind === 'once' ? '定时' : '待发');
+    if (row.due && !row.disabled) {
+      badge.title = '已到点，排在队列最前：当前这一轮结束立刻执行';
+    }
     head.appendChild(badge);
 
     var when = document.createElement('span');
@@ -856,9 +922,13 @@
     if (!taskRows.length) { return; }
     var now = Date.now();
     var changed = false;
+    var justDue = false;
     taskRows.forEach(function (row) {
       if (row.kind !== 'once' || !row.at) { return; }
       var g = gapText(row.at, now);
+      /* v1.15.8：跨过"到点"这一刻要重排一次——它得从清单底部跳到最前，
+       * 只改文字是不够的（位置不变，用户看不出它已经该跑了）。 */
+      if (!row.due && row.at <= now) { justDue = true; row.due = true; }
       if (g === row.gap) { return; }
       row.gap = g;
       changed = true;
@@ -867,11 +937,22 @@
     /* 清单头部的「下一条」也带倒计时：它由 paintTaskCounts 拼出来，
      * 只在倒计时真的变了才重算一次，避免每秒都动 DOM。 */
     if (changed && taskCountEl) { paintTaskCounts(); }
-    /* 到点却还没被执行（页面在后台被节流）：节流 5 秒向宿主确认一次。 */
+    /* 到点却还没被执行（页面在后台被节流）：节流 5 秒向宿主确认一次。
+     * 这一步必须排在重排之前——重排只是换个显示位置，真正让它跑起来的是
+     * 宿主的 scheduleRefresh。之前先 return 会把这条确认吞掉，任务就停在
+     * 面板上一直显示「已到期」却始终不动。 */
     var due = taskRows.some(function (r) { return r.kind === 'once' && r.at && !r.disabled && r.at <= now; });
     if (due && now - taskTickAt >= 5000) {
       taskTickAt = now;
       vscode.postMessage({ type: 'scheduleRefresh' });
+    }
+    /* 跨过到点这一刻：重排一次，让它从清单底部跳到最前。
+     * 只改文字是不够的（位置不变，用户看不出它已经该跑了）。 */
+    if (justDue) {
+      /* renderTasks 会用 buildTaskRows 重建行，那边的 gap 是按它自己取的时间
+       * 算的；这里先把自己算出的「已到期」写回数据，重建后才不会又跳回
+       * 「还有 3 秒」。 */
+      renderTasks();
     }
   }
 
@@ -1427,10 +1508,16 @@
   /* 待发送队列已并入上面的任务清单：这里只保留「入队」这一个入口，
    * 渲染统一由 renderTasks 负责（队列项与定时任务同属一张清单）。 */
   function enqueue(text) {
-    /* seq 让待发送与定时任务共用同一个顺序刻度：取当前清单末尾 +1，
-     * 新消息永远排在队尾，拖动后交回宿主的顺序也不会打乱。 */
+    /* seq 让待发送与定时任务共用同一个刻度，但两者不在同一段区间里：
+     *   待发送 1..N         —— 用户手填的，马上就发
+     *   定时 NET_SEQ_BASE+  —— 未来的事，默认排在所有待发送之后（v1.15.0）
+     * 所以这里只能取【待发送队列】的末尾 +1。以前取的是整张清单的末尾，
+     * 只要有一个定时任务在清单里，新消息就会被编到它后面——定时任务反而
+     * 跑到了待发送前面，正好与"定时默认排最后"相反。 */
     var tail = 0;
-    taskRows.forEach(function (r) { if (Number(r.seq) > tail) { tail = Number(r.seq); } });
+    queue.forEach(function (q) { if (Number(q.seq) > tail) { tail = Number(q.seq); } });
+    /* 已到点、正在插队执行的条目不影响编号：它马上就会被移出清单。 */
+    if (tail >= NET_SEQ_BASE) { tail = 0; }
     queue.push({ id: ++queueSeq, text: text, editing: false, seq: tail + 1 });
     renderTasks();
     phaseText.textContent = '已暂存 ' + queue.length + ' 条，当前回复完成后按顺序发送';
@@ -1466,6 +1553,10 @@
   function send() {
     var text = inputEl.value.trim();
     if (!text) { return; }
+    /* v1.15.8：先在【入队之前】清空输入框。原来是先清空再判断 busy，
+     * 而 enqueue() 读的是 inputEl.value——于是忙的时候点发送，进队列的是
+     * 空字符串：清单上多出一行空白，用户还会以为消息丢了。
+     * 现在把读取和清空分开：text 已经拿在手里，清空只影响输入框。 */
     inputEl.value = '';
     if (busy) { enqueue(text); return; }
     dispatch(text);
