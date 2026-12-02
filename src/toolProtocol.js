@@ -76,8 +76,8 @@ function stripTrailingCommas(s) {
  *   1. {"tool":"runCommand":{"shell":...}}   —— tool 值后直接跟冒号，漏了 "args":
  *   2. {"runCommand":{"shell":...}}          —— 工具名直接当了对象的键
  * 两种形态都只包含「工具名 + 参数表」两个字段，不会误伤普通 JSON。 */
-const TOOL_NAMES = ['readFile', 'importFile', 'listFiles', 'getActiveFile',
-  'insertText', 'saveText', 'createFile', 'runCommand', 'runSubtask'];
+const TOOL_NAMES = ['readFile', 'importFile', 'listFiles', 'grep', 'getActiveFile',
+  'insertText', 'saveText', 'createFile', 'runCommand', 'runSubtask', 'change'];
 
 function repairShorthandTool(candidate) {
   /* 形态 1：{"tool":"runCommand":{...}} —— 在参数对象前只插入 ,"args":，

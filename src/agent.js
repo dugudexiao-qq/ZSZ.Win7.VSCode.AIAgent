@@ -18,6 +18,16 @@ const pathUtils = require('./pathUtils');
 const rules = require('./rules');
 const lessons = require('./lessons');
 const fileImport = require('./fileImport');
+/* v1.16.0：grep 复用同一份工作区文件清单（已跳过 node_modules/.git 且带缓存），
+ * 避免每次搜索再完整遍历一遍目录。 */
+const fileIndex = require('./fileIndex');
+/* 独立实例：与面板的 @ 索引互不干扰（两个索引各缓存一份，代价可以接受，
+ * 换来的是任何一方 invalidate 都不会把另一方打空）。 */
+let grepIndex = null;
+function grepFileIndex() {
+  if (!grepIndex) { grepIndex = fileIndex.createFileIndex(vscode); }
+  return grepIndex;
+}
 const shellEnv = require('./shellEnv');
 const agentsMdLib = require('./agentsMd');
 const proc = require('./processRunner');
@@ -346,8 +356,9 @@ function safeRelPath(args, label) {
   return { root: root, rel: rel, fullPath: path.resolve(root, rel) };
 }
 
-async function readFileTool(args, config) {
-  const loc = safeRelPath(args, 'readFile', config.constraints.allowedReadGlobs);
+/* 读一个文件（多文件读取与单文件共用这一段）。 */
+async function readOneFile(rel, config) {
+  const loc = safeRelPath({ path: rel }, 'readFile', config.constraints.allowedReadGlobs);
   const uri = vscode.Uri.file(loc.fullPath);
   const stat = await vscode.workspace.fs.stat(uri);
   if (stat.size > MAX_FILE_BYTES) {
@@ -357,6 +368,121 @@ async function readFileTool(args, config) {
   const text = Buffer.from(bytes).toString('utf8');
   if (text.indexOf('\u0000') !== -1) { throw new Error('Binary file, not text.'); }
   return 'FILE: ' + loc.rel + '\n' + pathUtils.truncateMiddle(text, MAX_RESULT_CHARS);
+}
+
+/* v1.16.0：args.paths 一次读多个文件。
+ *
+ * 为什么：模型的典型循环是 listFiles → readFile × N → 判断，一次任务轻易
+ * 烧掉 5~10 轮。多文件读取把「N 次往返」压成「1 次」，对上下文预算紧、网络
+ * 慢的内网环境收益最大。
+ *
+ * 单个文件失败不能拖垮整批：成功与失败分开收集，按原顺序拼接，末尾列出
+ * 失败的（模型据此决定重试还是换路径）。 */
+const MAX_BATCH_FILES = 12;
+
+async function readFileTool(args, config) {
+  const batch = Array.isArray(args.paths) ? args.paths.map(String).filter(Boolean) : null;
+  if (!batch || batch.length === 0) {
+    return await readOneFile(String(args.path || ''), config);
+  }
+  const list = batch.slice(0, MAX_BATCH_FILES);
+  const ok = [];
+  const failed = [];
+  for (let i = 0; i < list.length; i++) {
+    try {
+      ok.push(await readOneFile(list[i], config));
+    } catch (e) {
+      failed.push(list[i] + ' — ' + oneLineError(e && e.message ? e.message : String(e)));
+    }
+  }
+  const parts = [];
+  if (ok.length) { parts.push(ok.join('\n\n---\n\n')); }
+  if (failed.length) {
+    parts.push('FAILED (' + failed.length + '/' + list.length + '):\n' + failed.join('\n'));
+  }
+  if (batch.length > MAX_BATCH_FILES) {
+    parts.push('(只读了前 ' + MAX_BATCH_FILES + ' 个；还有 ' + (batch.length - MAX_BATCH_FILES) +
+      ' 个没读，需要时再发一批)');
+  }
+  return parts.join('\n\n');
+}
+
+/* v1.16.0：在工作区里按内容搜索，直接定位到「哪个文件第几行」。
+ *
+ * 以前模型要找一个函数只能 listFiles 再逐个 readFile，读几十个文件才可能
+ * 命中那一行。grep 把这件事压成一次调用。
+ *
+ * 复用 fileIndex 的遍历结果（它已跳过 node_modules/.git 且有缓存），再用
+ * Node 的 fs 读文件：不走 findTextInFiles，那个在 1.70.2 + 内网文件拦截
+ * 驱动下会额外走索引路径，而且不容易加预算上限。 */
+const GREP_MAX_FILES = 400;
+const GREP_MAX_MATCHES = 80;
+const GREP_MAX_FILE_BYTES = 1024 * 1024;
+const GREP_MAX_LINE_CHARS = 240;
+
+async function grepTool(args, config) {
+  const pattern = String(args.pattern || '');
+  if (!pattern) {
+    throw new Error('grep requires args.pattern, e.g. {"tool":"grep","args":{"pattern":"function main"}}');
+  }
+  let re;
+  try {
+    re = new RegExp(pattern, args.ignoreCase ? 'i' : '');
+  } catch (e) {
+    throw new Error('Invalid regular expression: ' + pattern + ' — ' + e.message);
+  }
+
+  const root = workspaceRoot();
+  if (!root) { throw new Error('No workspace folder is open, so there is nothing to search.'); }
+
+  const include = String(args.include || '').replace(/^\.?\//, '');
+  const maxMatches = Math.min(Number(args.max) || GREP_MAX_MATCHES, GREP_MAX_MATCHES);
+  const globs = (config.constraints && config.constraints.allowedReadGlobs) || ['**/*'];
+
+  const index = await grepFileIndex().collect();
+  const files = (index.files || []).filter(function (rel) {
+    if (rel.slice(-1) === '/') { return false; }
+    if (include && !rel.endsWith(include)) { return false; }
+    return rules.isPathAllowed(rel, globs);
+  });
+
+  const hits = [];
+  let scanned = 0;
+  let truncated = false;
+  let stoppedEarly = false;
+
+  for (let i = 0; i < files.length; i++) {
+    if (scanned >= GREP_MAX_FILES) { stoppedEarly = true; break; }
+    const rel = files[i];
+    let text = '';
+    try {
+      const full = path.resolve(root, rel);
+      const st = await fs.promises.stat(full);
+      if (st.size > GREP_MAX_FILE_BYTES) { continue; }
+      text = await fs.promises.readFile(full, 'utf8');
+    } catch (e) {
+      continue;
+    }
+    if (text.indexOf('\u0000') !== -1) { continue; }
+    scanned += 1;
+    const lines = text.split(/\r?\n/);
+    for (let ln = 0; ln < lines.length; ln++) {
+      if (!re.test(lines[ln])) { continue; }
+      const shown = lines[ln].length > GREP_MAX_LINE_CHARS
+        ? lines[ln].slice(0, GREP_MAX_LINE_CHARS) + '…'
+        : lines[ln];
+      hits.push(rel + ':' + (ln + 1) + ': ' + shown.trim());
+      if (hits.length >= maxMatches) { truncated = true; break; }
+    }
+    if (truncated) { break; }
+  }
+
+  if (!hits.length) {
+    return 'NO MATCH for /' + pattern + '/ after scanning ' + scanned + ' file(s)' +
+      (stoppedEarly ? ' (stopped at ' + GREP_MAX_FILES + '; narrow it with include)' : '') + '.';
+  }
+  return 'MATCHES (' + hits.length + (truncated ? ', capped' : '') + ', scanned ' + scanned +
+    ' file(s)):\n' + hits.join('\n');
 }
 
 async function importFileTool(args, config) {
@@ -758,6 +884,7 @@ async function runTool(call, config, ctx) {
       case 'readFile': return await readFileTool(call.args, config);
       case 'importFile': return await importFileTool(call.args, config);
       case 'listFiles': return await listFilesTool(call.args);
+      case 'grep': return await grepTool(call.args, config);
       case 'getActiveFile': return await getActiveFileTool();
       case 'insertText': return await insertTextTool(call.args, config, ctx);
       case 'saveText': return await saveTextTool(call.args, config, ctx);
@@ -766,7 +893,7 @@ async function runTool(call, config, ctx) {
       case 'runSubtask': return await runSubtaskTool(call.args, config, ctx);
       case 'change': return await changeTool(call.args, config, ctx);
       default: return 'TOOL ERROR: unknown tool "' + oneLineError(call.tool) +
-        '". Allowed: readFile, importFile, listFiles, getActiveFile, insertText, saveText, createFile, runCommand, runSubtask, change.';
+        '". Allowed: readFile, importFile, listFiles, grep, getActiveFile, insertText, saveText, createFile, runCommand, runSubtask, change.';
     }
   } catch (e) {
     return 'TOOL ERROR: ' + oneLineError(e && e.message ? e.message : String(e));
