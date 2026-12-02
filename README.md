@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.8-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.15.9-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.15.9**：**会话增量落盘 + 大预算提醒（面向内网安全驱动）**。
+  - 背景：`0x3B SYSTEM_SERVICE_EXCEPTION` / `0xC0000005`，模块 `vrvuad_c64.sys`——蓝屏是内网安全软件的内核驱动在文件 IO 变密时触发的，不是显卡也不是内存碎片。插件能做的是**降低 IO 密度**与**提前告知代价**。
+  - **会话不再整块重写**：原来每次保存都把全部 8 个会话序列化进一个键（单会话上限 40 万字符，最坏一次 320 万字符整块重写）。现在拆成「索引 + 每会话一项」，**内容没变的会话直接跳过**，200ms 内的多次保存合并成一次；退出时 `flushSessions()` 兜底，不会丢最后一轮。旧数据自动兼容读取，下次保存时自然迁移。
+  - **预算超过 50000 字符时提醒一次**：说明本机要做的是打包请求、解析响应、序列化落盘三件重活，并提示内网装文件拦截驱动时密集 IO 可能踩到驱动隐患。可一键改为 80000。同一个值只提醒一次。
 - **v1.15.8**：**任务队列按"什么时候该跑"排序**。
   - 定时任务**默认排在待发送之后**（未来才发生的事不该插队）。
   - **一旦到点，它跳到队列最前**，当前这一轮结束立刻执行；徽标从「定时」变成「到点」，标题栏也单列「到点 N」。多条同时到点按到点先后排。

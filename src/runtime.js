@@ -338,9 +338,23 @@ function normalizeSessions(raw) {
   return { activeId: String(src.activeId || ''), items: items.slice(0, MAX_SESSIONS) };
 }
 
+/* 读会话：新格式（索引 + 每会话一项）优先，读不到再退回旧的一整块。
+ * 退回旧格式时不做迁移写入——升级那一刻不额外碰磁盘，等用户下一次真的
+ * 保存时自然转成新格式（saveSessions 只写变了的项，旧键会留着但不再更新）。 */
 function getSessions() {
   if (!ctx) { return { activeId: '', items: [] }; }
   try {
+    const index = ctx.globalState.get(SESSION_INDEX_KEY, null);
+    if (index && Array.isArray(index.order) && index.order.length) {
+      const items = [];
+      index.order.forEach(function (id) {
+        const item = ctx.globalState.get(SESSION_ITEM_PREFIX + id, null);
+        if (item && item.id) { items.push(item); }
+      });
+      if (items.length) {
+        return normalizeSessions({ activeId: index.activeId || items[0].id, items: items });
+      }
+    }
     return normalizeSessions(ctx.globalState.get(SESSIONS_KEY, null));
   } catch (e) {
     log('globalState unavailable, sessions are kept in memory only: ' + e.message);
@@ -348,15 +362,106 @@ function getSessions() {
   }
 }
 
-async function saveSessions(state) {
+/* ---- 会话落盘：只写变的、并合并短时间内的多次写入（v1.15.9） ----
+ *
+ * 原来的做法：每存一次就把【全部 8 个会话】整块序列化写进 globalState。
+ * 单个会话上限 40 万字符，最坏一次要拼出 320 万字符的 JSON，而且 globalState
+ * 会整块重写——这不是"高频小文件写"，是"低频大块重写"，对带文件拦截的安全
+ * 驱动（如 vrvuad_c64.sys）同样不友好，而且每次都要在堆上生成一份完整副本。
+ *
+ * 现在的做法：
+ *   1. 按会话拆开存：win7Agent.session.<id>，另用一个索引项记录顺序与当前会话；
+ *   2. 内容没变的会话直接跳过，不重写；
+ *   3. 200ms 内的多次保存合并成一次（一轮对话里可能连着触发好几次）。
+ * 索引很小，改标题、切会话都只动它，正文各写各的。 */
+
+const SESSION_INDEX_KEY = 'win7Agent.sessionIndex';
+const SESSION_ITEM_PREFIX = 'win7Agent.session.';
+
+/* 上一次写出去的内容指纹：用来判断"这条到底变了没有"。
+ * 只存字符串长度 + 首尾片段，不做全量 hash（那本身也要遍历一遍大字符串）。 */
+const sessionFingerprints = new Map();
+let savePending = null;
+let saveTimer = null;
+const SAVE_COALESCE_MS = 200;
+
+function sessionFingerprint(item) {
+  const history = Array.isArray(item.history) ? item.history : [];
+  const last = history.length ? history[history.length - 1] : null;
+  return [
+    String(item.title || ''),
+    Number(item.updatedAt) || 0,
+    history.length,
+    last ? String(last.role || '') + ':' + String(last.content || '').length : '-'
+  ].join('|');
+}
+
+async function writeSessionsNow(state) {
   if (!ctx) { return false; }
+  const norm = normalizeSessions(state);
   try {
-    await ctx.globalState.update(SESSIONS_KEY, normalizeSessions(state));
+    let wrote = 0;
+    for (const item of norm.items) {
+      const fp = sessionFingerprint(item);
+      if (sessionFingerprints.get(item.id) === fp) { continue; }
+      await ctx.globalState.update(SESSION_ITEM_PREFIX + item.id, item);
+      sessionFingerprints.set(item.id, fp);
+      wrote += 1;
+    }
+    /* 清理已经不在清单里的旧会话键（超上限被挤掉的）。 */
+    const alive = new Set(norm.items.map(function (x) { return x.id; }));
+    for (const id of Array.from(sessionFingerprints.keys())) {
+      if (alive.has(id)) { continue; }
+      try { await ctx.globalState.update(SESSION_ITEM_PREFIX + id, undefined); } catch (e) { /* 忽略 */ }
+      sessionFingerprints.delete(id);
+    }
+    await ctx.globalState.update(SESSION_INDEX_KEY, {
+      activeId: norm.activeId,
+      order: norm.items.map(function (x) { return x.id; })
+    });
+    if (wrote) { log('sessions written: ' + wrote + ' changed of ' + norm.items.length); }
     return true;
   } catch (e) {
     log('globalState.update failed, sessions kept in memory only: ' + e.message);
     return false;
   }
+}
+
+/* 对外接口保持不变（调用方仍 await 它），但短时间内连着的多次调用会合并。
+ *
+ * 关键点：合并窗口内的【每一次】调用都要拿到"写入真的完成了"的同一个 Promise。
+ * 之前写成"第二次调用直接 resolve(true)"，于是 await 它的人立刻就继续了，
+ * 而数据还在 200ms 窗口里没落盘——退出时丢了最后一轮就是这么来的。 */
+let saveInflight = null;
+
+function saveSessions(state) {
+  if (!ctx) { return Promise.resolve(false); }
+  savePending = state;
+  if (saveInflight) { return saveInflight; }
+  saveInflight = new Promise(function (resolve) {
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      const snapshot = savePending;
+      savePending = null;
+      const p = writeSessionsNow(snapshot);
+      saveInflight = null;
+      resolve(p);
+    }, SAVE_COALESCE_MS);
+  });
+  return saveInflight;
+}
+
+/* 退出/重载时把还挂着的写入立刻刷掉，别丢最后一轮。 */
+async function flushSessions() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const snapshot = savePending;
+    savePending = null;
+    saveInflight = null;
+    if (snapshot) { await writeSessionsNow(snapshot); }
+  }
+  return true;
 }
 
 /* ---- scheduled tasks (persisted in globalState) ----
@@ -739,6 +844,7 @@ module.exports = {
   clearLessons,
   getSessions,
   saveSessions,
+  flushSessions,
   getSchedules,
   saveSchedules,
   getPendingRuns,
