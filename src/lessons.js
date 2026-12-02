@@ -220,12 +220,94 @@ function addLesson(list, incoming) {
   return trimByBudget(items);
 }
 
+/* ---- 经验的结构化召回（v1.16.1） ----
+ *
+ * 以前所有经验全量注入每一轮：学得越多，提示词越长，最后变成一堆
+ * "跟你眼前这件事无关"的短句，把小模型的注意力占满。值反而下降。
+ *
+ * 现在按"这条经验属于哪类场景"召回：
+ *   ① 每条经验有稳定的 id（就是 PATTERNS 的 id，见 deriveLesson）；
+ *   ② LESSON_TOPICS 把 id 归到几个粗粒度场景；
+ *   ③ 本轮对话命中场景才注入该场景的经验；
+ *   ④ 没能归类的经验（用户手写的、或新增但没登记场景的）永远注入 ——
+ *      宁可多带几条，也不能把手写的经验静默丢掉。
+ *
+ * 匹配用的是"在场证明"，不是"猜主题"：命中不了就少注入，绝不会误注入
+ * 一条不适用的规则（那比不注入更糟，模型会照错的做法执行）。
+ */
+const LESSON_TOPICS = {
+  /* 文件路径与读写 */
+  'path': ['not-found', 'is-directory', 'binary', 'outside-workspace', 'too-long', 'overwrite'],
+  /* 命令与编码（Win7 方言最容易踩） */
+  'shell': ['encoding', 'ps-quote', 'command-not-found'],
+  /* 工具调用格式 */
+  'protocol': ['arg-missing', 'unknown-tool']
+};
+
+/* 场景 -> 触发词。中文不要用 \b（JS 的 \b 只认 ASCII word character）。 */
+const TOPIC_TRIGGERS = {
+  path: /(文件|目录|路径|读|写|新建|覆盖|编码|file|path|read|write|create|save)/i,
+  shell: /(命令|脚本|cmd|PowerShell|powershell|终端|shell|编码|乱码|执行)/i,
+  protocol: /(工具|调用|tool|参数|args|格式)/
+};
+
+function topicOfLesson(id) {
+  const key = String(id || '');
+  const names = Object.keys(LESSON_TOPICS);
+  for (let i = 0; i < names.length; i++) {
+    if (LESSON_TOPICS[names[i]].indexOf(key) !== -1) { return names[i]; }
+  }
+  return '';
+}
+
+/**
+ * 按本轮上下文挑出该注入的经验。
+ *
+ * @param lessons  normalizeLessons 之后的列表
+ * @param ctx      { text }
+ * @returns { list, ids, dropped }  dropped 给日志/测试用
+ */
+function recallLessons(lessons, ctx) {
+  const list = Array.isArray(lessons) ? lessons : [];
+  if (!list.length) { return { list: [], ids: [], dropped: [] }; }
+  const haystack = String((ctx && ctx.text) || '');
+
+  /* 没有任何上下文（比如子任务、定时任务首次运行）时全量注入：
+   * 这时候没有依据判断"相关"，漏掉经验比多带几条的代价大得多。 */
+  if (!haystack.trim()) {
+    return { list: list.slice(), ids: list.map(function (l) { return l.id; }), dropped: [] };
+  }
+
+  const hitTopics = Object.create(null);
+  Object.keys(TOPIC_TRIGGERS).forEach(function (name) {
+    const re = TOPIC_TRIGGERS[name];
+    re.lastIndex = 0;
+    if (re.test(haystack)) { hitTopics[name] = true; }
+  });
+
+  const kept = [];
+  const dropped = [];
+  list.forEach(function (l) {
+    const topic = topicOfLesson(l.id);
+    /* 没归类的经验永远带上 —— 可能是用户手写的，丢了就是静默失效。 */
+    if (!topic || hitTopics[topic]) { kept.push(l); } else { dropped.push(l.id); }
+  });
+  return {
+    list: kept,
+    ids: kept.map(function (l) { return l.id; }),
+    dropped: dropped
+  };
+}
+
 module.exports = {
   MAX_LESSON_TOTAL_CHARS: MAX_LESSON_TOTAL_CHARS,
   MAX_LESSON_CHARS: MAX_LESSON_CHARS,
   PATTERNS: PATTERNS,
+  LESSON_TOPICS: LESSON_TOPICS,
   sanitizeLessonText: sanitizeLessonText,
   normalizeLessons: normalizeLessons,
   deriveLesson: deriveLesson,
-  addLesson: addLesson
+  addLesson: addLesson,
+  recallLessons: recallLessons,
+  topicOfLesson: topicOfLesson
 };

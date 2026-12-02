@@ -172,8 +172,6 @@ function compileSystemPrompt(params) {
     '- 调用格式必须完整可解析：只用一行 JSON（{"tool":"工具名","args":{...}}），不要输出 DSML、invoke、parameter、tool_call、calls 等任何标签或包装；上一条回复因格式错误被丢弃时，直接按这个 JSON 格式重发，不要换回标签模板。\n' +
     '- 本机命令：{"tool":"runCommand","args":{"shell":"powershell","command":"命令"}}，执行 Windows 本机命令（可用 shell 与各 shell 的语法规则见下方「Shell 执行环境」一节）。**runCommand 不受工作区路径边界限制**，可以读写工作区内外的路径；是否放行由「命令确认开关」决定（默认每条弹窗确认）。它也不受上面文件读写工具的 200 KB / 二进制 / 相对路径限制。\n' +
     '- **写文件一律用 createFile/saveText 工具，禁止用 echo、重定向或 here-string 拼文件**：cmd 的转义规则会把 JSON 和引号搅碎，写出的文件几乎必然损坏。整目录复制/批量操作才用命令（Copy-Item -Recurse、robocopy /E）。\n' +
-    '- 命令读文件时中文若显示为乱码（如「涓讳俊鍙」），是编码问题不是文件损坏：PowerShell 用 Get-Content -Encoding UTF8，cmd 先执行 chcp 65001。优先用 readFile 工具，它没有编码问题。\n' +
-    '- 命令里的字符串拼接一律用单引号（如 \'TOTAL=\' + $n），PowerShell 不用反斜杠转义双引号，写 \\\" 会直接语法错误。\n' +
     '- 读文件/列目录/取当前文件/导入文件：readFile / listFiles / getActiveFile / importFile，这几个工具的路径才必须是工作区内相对路径。\n' +
     '- **要找一段代码先用 grep，不要挨个 readFile 试**：{"tool":"grep","args":{"pattern":"正则","include":".js","ignoreCase":false}}，返回「文件:行号: 内容」，include 按后缀过滤。\n' +
     '- **要读多个文件就用 readFile 的 paths 一次读完**：{"tool":"readFile","args":{"paths":["a.js","b.js"]}}，最多 12 个；单个失败不影响其余，末尾会列出失败项。\n' +
@@ -182,6 +180,12 @@ function compileSystemPrompt(params) {
     '不要用 readFile 读它（会失败），先用 listFiles 列出内容再按需读关键文件；' +
     '用户没有要求逐个读时，先概括目录结构与用途，不要一口气读完所有文件。'
   );
+  /* v1.16.1：领域技能与场景规则不再全量塞进系统提示，改成按本轮对话内容
+   * 命中才注入（见 skills.js）。上面 always 段只留下"错一次就整轮报废"的：
+   * 工具格式、安全边界、写文件禁令。其余（Win7 命令方言、SQL 改法、批量改动）
+   * 移到 topic/tool 层，用小模型的注意力换准确率。 */
+  const skillSection = String(p.skillSection || '').trim();
+  if (skillSection) { sections.push(skillSection); }
   // Subtask mode is opt-out. Advertise the tool only when enabled, but always
   // state the boundary so a model that guesses the tool name learns why it was
   // blocked when the switch is off.

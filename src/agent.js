@@ -21,6 +21,22 @@ const fileImport = require('./fileImport');
 /* v1.16.0：grep 复用同一份工作区文件清单（已跳过 node_modules/.git 且带缓存），
  * 避免每次搜索再完整遍历一遍目录。 */
 const fileIndex = require('./fileIndex');
+/* v1.16.1：领域技能按需注入（提示词分层）。 */
+const skills = require('./skills');
+
+/* 取最近几条用户消息拼成一段文本，供 skills.matches 判断"这轮在聊什么"。
+ * 只取用户侧：assistant 自己写的内容会污染匹配（它可能顺口提到 SQL，
+ * 而用户其实在问别的事）。最多 3 条、每条截 500 字符。 */
+function recentSkillText(history) {
+  const list = Array.isArray(history) ? history : [];
+  const out = [];
+  for (let i = list.length - 1; i >= 0 && out.length < 3; i--) {
+    const m = list[i];
+    if (!m || m.role !== 'user') { continue; }
+    out.push(String(m.content || '').slice(0, 500));
+  }
+  return out.join('\n');
+}
 /* 独立实例：与面板的 @ 索引互不干扰（两个索引各缓存一份，代价可以接受，
  * 换来的是任何一方 invalidate 都不会把另一方打空）。 */
 let grepIndex = null;
@@ -1051,17 +1067,27 @@ async function runAgent(params) {
 
   let digest = '';
   if (depth === 0) { digest = await workspaceDigest(80); }
+  /* 技能与经验共用的"这轮在聊什么"依据：取最近几条用户消息。
+   * 只取用户侧 —— assistant 自己写的内容会污染匹配（它可能顺口提到 SQL，
+   * 而用户其实在问别的事）。最多 3 条、每条截 500 字符。 */
+  const skillText = recentSkillText(history);
   const systemPrompt = rules.compileSystemPrompt({
     basePrompt: config.systemPrompt,
     defaultRules: config.defaultRules,
     memoryRules: userRules.memoryRules,
-    lessons: userRules.lessons,
+    /* v1.16.1：经验按场景召回，不再全量注入。学得多了也不会把提示词撑爆，
+     * 也不会让一堆无关短句占掉小模型的注意力。手写经验（未归类）始终保留。 */
+    lessons: lessons.recallLessons(userRules.lessons, { text: skillText }).list,
     rememberRules: config.rememberRules,
     constraints: config.constraints,
     subtaskMode: isSubtaskMode(config),
     workspaceDigest: digest,
     agentsMd: depth === 0 ? agentsMdLib.agentsMdSection(workspaceRoot()) : '',
-    shellSection: shellEnv.shellSyntaxSection(config.preferShell)
+    shellSection: shellEnv.shellSyntaxSection(config.preferShell),
+    /* v1.16.1：按本轮对话内容挑技能（SQL / Win7 命令 / 批量改动 / 预算）。
+     * 取最近几条用户消息做匹配依据 —— 只看最后一条会漏掉"上一句说了主题、
+     * 这一句只说接着改"的情况。 */
+    skillSection: skills.renderSkills({ text: skillText }).text
   });
   // Two windows now: message count AND a character budget. The second one is
   // what actually protects a small model's context.
