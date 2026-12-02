@@ -172,6 +172,22 @@ try {
       parseToolCall('{"tool":"readFile","args":{"path":"src/a.js"}}'),
       { tool: 'readFile', args: { path: 'src/a.js' } }
     );
+    /* v1.16.0：新工具也要能被修复分支认出来，否则模型按简写发时会被丢掉。 */
+    assert.deepStrictEqual(
+      parseToolCall('{"tool":"grep","args":{"pattern":"function main","include":".js"}}'),
+      { tool: 'grep', args: { pattern: 'function main', include: '.js' } },
+      'grep must parse like any other tool'
+    );
+    assert.deepStrictEqual(
+      parseToolCall('{"grep":{"pattern":"TODO"}}'),
+      { tool: 'grep', args: { pattern: 'TODO' } },
+      'the shorthand {"toolName":{...}} form must be repaired for grep too'
+    );
+    assert.deepStrictEqual(
+      parseToolCall('{"tool":"readFile","args":{"paths":["a.js","b.js"]}}'),
+      { tool: 'readFile', args: { paths: ['a.js', 'b.js'] } },
+      'readFile must accept a paths array'
+    );
     assert.strictEqual(parseToolCall('```json\n{"tool":"listFiles"}\n```').tool, 'listFiles');
     // 模型把说明文字写在 JSON 前后 —— 必须仍能识别出工具调用（否则会被误当最终回答、任务假完成）
     assert.deepStrictEqual(

@@ -1215,7 +1215,26 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('sessions are written incrementally, and heavy budgets are called out once', function () {
+    await test('grep and batch readFile are wired end to end (v1.16.0)', function () {
+    const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    const proto = fs.readFileSync(path.join(__dirname, '..', 'src', 'toolProtocol.js'), 'utf8');
+    const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
+
+    /* 三关必须都过：协议认、分发有、提示说。少一关就等于没加。 */
+    assert.ok(/TOOL_NAMES = \[[^\]]*'grep'/.test(proto), 'grep must be in TOOL_NAMES or the repair branch drops it');
+    assert.ok(/case 'grep':/.test(agent), 'grep must be dispatched in runTool');
+    assert.ok(/先用 grep/.test(rulesSrc), 'the prompt must tell the model to grep before reading files one by one');
+    assert.ok(/readFile 的 paths/.test(rulesSrc), 'the prompt must document the batch read');
+
+    /* 权限：grep 是读操作，仍要过 allowedReadGlobs；不能绕过。 */
+    assert.ok(/isPathAllowed\(rel, globs\)/.test(agent), 'grep must respect allowedReadGlobs');
+    /* 失败要可解释，不能抛未捕获异常。 */
+    assert.ok(/Invalid regular expression/.test(agent), 'a bad regex must produce a readable error');
+    /* 批量读取的单个失败不能拖垮整批。 */
+    assert.ok(/FAILED \(/.test(agent), 'batch read must report per-file failures');
+  });
+
+  await test('sessions are written incrementally, and heavy budgets are called out once', function () {
     const runtime = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
     const ext = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
 

@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.15.9-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.16.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.16.0**：**减少工具往返：grep + 批量 readFile**。
+  - 典型任务的循环一直是 `listFiles` → `readFile × N` → 判断，一次任务动辄 5~10 轮。这两个改动直接砍掉往返次数。
+  - **新增 `grep` 工具**：`{"tool":"grep","args":{"pattern":"正则","include":".js"}}` 直接返回「文件:行号: 内容」，不用再逐个文件读。复用已有的工作区文件索引（自动跳过 node_modules/.git），文件数上限 400、命中上限 80、单文件 1 MB，正则写错会给出可读错误。
+  - **`readFile` 支持批量**：`{"tool":"readFile","args":{"paths":["a.js","b.js"]}}`，一次最多 12 个；单个失败不影响其余，末尾列出失败项。旧用法 `args.path` 完全兼容。
+  - 提示词同步更新，并挂进三层测试：协议解析、真实执行（smoke）、实现约束（audit）。
 - **v1.15.9**：**会话增量落盘 + 大预算提醒（面向内网安全驱动）**。
   - 背景：`0x3B SYSTEM_SERVICE_EXCEPTION` / `0xC0000005`，模块 `vrvuad_c64.sys`——蓝屏是内网安全软件的内核驱动在文件 IO 变密时触发的，不是显卡也不是内存碎片。插件能做的是**降低 IO 密度**与**提前告知代价**。
   - **会话不再整块重写**：原来每次保存都把全部 8 个会话序列化进一个键（单会话上限 40 万字符，最坏一次 320 万字符整块重写）。现在拆成「索引 + 每会话一项」，**内容没变的会话直接跳过**，200ms 内的多次保存合并成一次；退出时 `flushSessions()` 兜底，不会丢最后一轮。旧数据自动兼容读取，下次保存时自然迁移。

@@ -1282,6 +1282,54 @@ async function main() {
     'no change-ledger events may be emitted (feature removed in v1.7.1)');
   const dup = await runTool({ tool: 'createFile', args: { path: 'nested/deep/new.txt', text: 'x' } }, liveCfg, writeCtx);
   assert.ok(/already exists/.test(dup), 'createFile must refuse to clobber an existing file: ' + dup);
+
+  /* v1.16.0：grep 与多文件读必须真的能跑，而不只是"能解析"。
+   * 这两条是"减少往返"的核心，跑不通就等于没加。
+   * 注意：smoke 的 workspace.fs 是假文件树（c:/proj），grep 走的是真实 fs，
+   * 所以这里临时把 readDirectory 指向 tmpRoot，让索引看到刚写的文件。 */
+  fsmod.mkdirSync(path.join(tmpRoot, 'grepcase'), { recursive: true });
+  fsmod.writeFileSync(path.join(tmpRoot, 'grepcase', 'alpha.js'), 'const x = 1;\nfunction main() {\n  return TODO_MARKER;\n}\n');
+  fsmod.writeFileSync(path.join(tmpRoot, 'grepcase', 'beta.js'), 'export const y = 2; // no marker here\n');
+  const realReadDirectory = vscodeStub.workspace.fs.readDirectory;
+  vscodeStub.workspace.fs.readDirectory = async function (uri) {
+    const dir = uri.fsPath;
+    return fsmod.readdirSync(dir, { withFileTypes: true }).map(function (d) {
+      return [d.name, d.isDirectory() ? 2 : 1];
+    });
+  };
+  vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: tmpRoot } }];
+  /* 索引有 60s 缓存：刚换过目录必须让它重扫。 */
+  await require('../src/agent').runTool({ tool: 'grep', args: { pattern: 'NOTHING_AT_ALL' } }, liveCfg, writeCtx);
+  const grepRes = await runTool({ tool: 'grep', args: { pattern: 'TODO_MARKER', include: '.js' } }, liveCfg, writeCtx);
+  assert.ok(/alpha\.js:3/.test(grepRes),
+    'grep must report file:line for the hit: ' + grepRes.slice(0, 240));
+  assert.ok(!/beta\.js/.test(grepRes), 'grep must not report files without a match');
+
+  const grepNone = await runTool({ tool: 'grep', args: { pattern: 'DEFINITELY_NOT_THERE_XYZ' } }, liveCfg, writeCtx);
+  assert.ok(/^NO MATCH/.test(grepNone), 'a miss must say so explicitly: ' + grepNone.slice(0, 120));
+
+  const grepBad = await runTool({ tool: 'grep', args: { pattern: '([' } }, liveCfg, writeCtx);
+  assert.ok(/TOOL ERROR/.test(grepBad) && /Invalid regular expression/.test(grepBad),
+    'a broken regex must fail cleanly, not crash: ' + grepBad.slice(0, 160));
+
+  const batch = await runTool({
+    tool: 'readFile',
+    args: { paths: ['grepcase/alpha.js', 'grepcase/beta.js', 'grepcase/missing.js'] }
+  }, liveCfg, writeCtx);
+  assert.ok(/alpha\.js/.test(batch), 'the batch must include the first file');
+  assert.ok(/beta\.js/.test(batch), 'the batch must include the second file');
+  /* 注意：smoke 的 workspace.fs.readFile 有兜底（读不到就返回假内容），
+   * 所以"文件不存在"在这里不会失败。用越界路径才能真正触发失败分支。 */
+  const batch2 = await runTool({
+    tool: 'readFile',
+    args: { paths: ['grepcase/alpha.js', '../../etc/passwd'] }
+  }, liveCfg, writeCtx);
+  assert.ok(/FAILED \(1\/2\)/.test(batch2),
+    'a path outside the workspace must be reported as failed, not abort the batch: ' + batch2.slice(-240));
+  assert.ok(/alpha\.js/.test(batch2), 'the good file in the batch must still come back');
+  assert.ok(/TODO_MARKER/.test(batch), 'batch content must carry the file bodies');
+
+  vscodeStub.workspace.fs.readDirectory = realReadDirectory;
   nextConfirmAnswer = 'Create';
   const over = await runTool({ tool: 'createFile', args: { path: 'nested/deep/new.txt', text: 'replaced', overwrite: true } }, liveCfg, writeCtx);
   assert.ok(/^Overwrote file/.test(over), 'overwrite=true must allow replacing: ' + over);
