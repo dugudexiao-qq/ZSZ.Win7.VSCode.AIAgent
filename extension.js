@@ -23,6 +23,12 @@ const modelWindow = require('./src/modelWindow');
 const APP = manifest.displayName;
 /* 已经提醒过的「模型 + 预算」组合，避免重复打扰。 */
 const CONTEXT_ADVISORY_KEY = 'win7Agent.contextAdvisory';
+/* v1.15.9：预算一旦超过这个数，就不再只是"记得多"——每轮都要重建整条请求、
+ * 每次落盘都要重新序列化全部会话，文件的读写密度也跟着上去。内网机上普遍
+ * 装着带文件拦截的安全驱动（如 vrvuad_c64.sys），这类驱动在 IO 变密时
+ * 更容易撞到自己的 bug，表现是蓝屏而不是插件报错。所以这里主动说一声。 */
+const HEAVY_BUDGET_CHARS = 50000;
+const HEAVY_BUDGET_KEY = 'win7Agent.heavyBudgetAcknowledged';
 /* 设置界面的数字框是「每敲一位就保存」：输入 23000 会依次写入 2 / 23 / 230 /
  * 2300 / 23000。不做防抖的话，用户只是想填个数，却会被连弹好几次提醒。
  * 等手停下来再判断，而且同一时间只允许一个提醒在飞。 */
@@ -176,6 +182,40 @@ function activate(context) {
    * 用户真的动 maxContextChars / maxHistoryMessages，或者换了模型时给一句
    * 提醒：偏离推荐值 20% 以上才说，同一组「模型 + 当前值」只说一次——选过
    * 「保留当前」就记住，下次不再打扰。 */
+  /* 预算超过 5 万字符时提醒一次（同一个值只说一次）。
+   * 不阻止用户设，只是让他知道代价在哪里——很多人的直觉是"模型在云端，
+   * 本机不耗资源"，而实际上本机要做的是打包、解析、落盘这三件事。 */
+  async function warnHeavyBudget() {
+    const config = runtime.getConfig();
+    const chars = Number(config.maxContextChars) || 0;
+    if (chars <= HEAVY_BUDGET_CHARS) { return false; }
+    let seen = '';
+    try { seen = context.globalState.get(HEAVY_BUDGET_KEY, ''); } catch (e) { seen = ''; }
+    if (seen === String(chars)) { return false; }
+    const pick = await vscode.window.showWarningMessage(
+      '上下文预算设为 ' + chars + ' 字符：模型在云端，但本机要做三件重活——\n' +
+      '· 每轮工具调用都要重建整条请求体并一次性序列化；\n' +
+      '· 每次保存会话都要把全部历史重新写进 globalState；\n' +
+      '· 记忆条与压缩流程会同时持有历史的多份副本。\n' +
+      '这会明显拉高扩展宿主的内存与文件读写密度。如果本机装了带文件拦截的' +
+      '安全驱动（不少单位内网都有），密集 IO 还可能把驱动的隐患暴露出来。\n' +
+      '建议 60000~80000（128k 上下文的模型对应 9 万字符左右）。',
+      '照此保留',
+      '改为 80000'
+    );
+    await context.globalState.update(HEAVY_BUDGET_KEY, String(chars));
+    if (pick === '改为 80000') {
+      const cfg = vscode.workspace.getConfiguration('win7Agent');
+      const target = runtime.settingTarget(cfg, 'maxContextChars');
+      await cfg.update('maxContextChars', 80000, target);
+      await refresh();
+      runtime.log('context budget reduced to 80000 after the heavy-budget warning');
+      return true;
+    }
+    return false;
+  }
+  testHooks.warnHeavyBudget = warnHeavyBudget;
+
   async function adviseContextBudget() {
     const config = runtime.getConfig();
     let seen = '';
@@ -1496,7 +1536,14 @@ function activate(context) {
         const budgetTouched = e.affectsConfiguration('win7Agent.maxContextChars') ||
           e.affectsConfiguration('win7Agent.maxHistoryMessages') ||
           e.affectsConfiguration('win7Agent.model');
-        if (budgetTouched) { scheduleContextAdvisory(); }
+        if (budgetTouched) {
+      /* 先看是不是调到"重"的地步（超 5 万），这一步只在该值首次出现时弹。 */
+      Promise.resolve(warnHeavyBudget()).then(function (adjusted) {
+        if (!adjusted) { scheduleContextAdvisory(); }
+      }).catch(function (err) {
+        runtime.log('heavy-budget check failed: ' + (err && err.message ? err.message : err));
+      });
+    }
       })
     );
   }
@@ -1525,6 +1572,9 @@ function deactivate() {
   if (contextAdvisoryTimer) { clearTimeout(contextAdvisoryTimer); contextAdvisoryTimer = null; }
   if (updateTimer) { clearTimeout(updateTimer); updateTimer = null; }
   if (scheduleTimer) { clearTimeout(scheduleTimer); scheduleTimer = null; }
+  /* v1.15.9：会话保存现在有 200ms 的合并窗口，退出时可能还有一份没落盘。
+   * 不刷的话，最后那一轮对话会在重载后消失——用户会以为插件把记录吃了。 */
+  Promise.resolve(runtime.flushSessions()).catch(function () { /* 退出路径，静默 */ });
   if (provider) { provider.dispose(); }
 }
 

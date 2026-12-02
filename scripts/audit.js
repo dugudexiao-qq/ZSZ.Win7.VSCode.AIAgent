@@ -1215,7 +1215,31 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('releases must reach BOTH hosts, and tags must be pushed with the branch', function () {
+    await test('sessions are written incrementally, and heavy budgets are called out once', function () {
+    const runtime = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+    const ext = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+
+    /* v1.15.9：不再整块重写全部会话。 */
+    assert.ok(/SESSION_INDEX_KEY/.test(runtime) && /SESSION_ITEM_PREFIX/.test(runtime),
+      'sessions must be split into an index plus one key per session');
+    assert.ok(/sessionFingerprint/.test(runtime),
+      'unchanged sessions must be skipped via a fingerprint');
+    assert.ok(!/globalState\.update\(SESSIONS_KEY, normalizeSessions/.test(runtime),
+      'the all-in-one block write must be gone: it re-serialised up to 3.2 MB every save');
+    /* 合并窗口必须让每个调用者都等到真正写完。 */
+    assert.ok(/saveInflight/.test(runtime),
+      'callers must await the same in-flight write, not resolve early');
+    assert.ok(/flushSessions/.test(runtime) && /flushSessions/.test(ext),
+      'deactivate must flush the pending write or the last turn is lost');
+
+    /* 预算过大的提示。 */
+    assert.ok(/HEAVY_BUDGET_CHARS\s*=\s*50000/.test(ext), 'the heavy-budget threshold must be 50000 chars');
+    assert.ok(/warnHeavyBudget/.test(ext), 'the heavy-budget warning must exist');
+    assert.ok(/文件拦截|安全驱动/.test(ext),
+      'the warning must mention file-interception security drivers, since that is the real risk on Win7');
+  });
+
+  await test('releases must reach BOTH hosts, and tags must be pushed with the branch', function () {
     const pushAll = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'push-all.js'), 'utf8');
     assert.ok(/function pushTags\(/.test(pushAll) && /pushTags\(\);/.test(pushAll),
       'push-all must push tags: a branch without tags left GitCode with zero version markers');

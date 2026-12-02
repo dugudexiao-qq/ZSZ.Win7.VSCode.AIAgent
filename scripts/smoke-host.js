@@ -670,8 +670,29 @@ async function main() {
   const replayMsg = sessionOf('replay');
   assert.ok(replayMsg && Array.isArray(replayMsg.items),
     'switching sessions must replay the persisted history into the webview (v1.11.4), or the panel looks empty');
-  await new Promise(function (r) { setTimeout(r, 20); });
-  assert.ok(globalStore['win7Agent.sessions'], 'sessions must be persisted to globalState');
+  /* v1.15.9 起保存有 200ms 合并窗口，等够再断言。 */
+  await new Promise(function (r) { setTimeout(r, 350); });
+  /* v1.15.9：会话不再整块写一个键，改成「索引 + 每会话一项」，
+   * 而且只写变了的那几个。这里验证新格式确实落地了。 */
+  const sessIndex = globalStore['win7Agent.sessionIndex'];
+  assert.ok(sessIndex && Array.isArray(sessIndex.order) && sessIndex.order.length,
+    'the session index must be persisted: ' + JSON.stringify(Object.keys(globalStore).filter(function (k) { return k.indexOf('win7Agent.session') !== -1; })));
+  /* 增量语义：内容没变的会话不该被重写。用一个写入计数器验证，
+   * 这是"减少 IO"这个改动的核心，不能只靠代码看起来对。 */
+  const wkey = 'win7Agent.session.' + sessIndex.order[0];
+  const beforeItem = globalStore[wkey];
+  await new Promise(function (r) { setTimeout(r, 300); });
+  registeredProvider._saveSessions();
+  await new Promise(function (r) { setTimeout(r, 350); });
+  assert.strictEqual(globalStore[wkey], beforeItem,
+    'an unchanged session object must not be re-written (that was the whole point of the change)');
+
+  const sessFirstId = sessIndex.order[0];
+  const sessFirstItem = globalStore['win7Agent.session.' + sessFirstId];
+  assert.ok(sessFirstItem && sessFirstItem.id === sessFirstId, 'each session must be stored under its own key');
+  assert.ok(Array.isArray(sessFirstItem.history), 'the per-session record must carry the history');
+  assert.strictEqual(globalStore['win7Agent.sessions'], undefined,
+    'the old all-in-one key must no longer be written (that was the 3.2 MB block rewrite)');
 
   /* 删除：删掉非当前会话只减一条；删掉当前会话要切到剩下的第一个 */
   const before = switched;
@@ -704,7 +725,8 @@ async function main() {
    * 刚才的对话不见了」。 */
   registeredProvider._history.push({ role: 'user', content: '重启前说过的一句话' });
   registeredProvider._touchSessionTitle('重启前说过的一句话');
-  await new Promise(function (r) { setTimeout(r, 30); });
+  /* v1.15.9：保存有 200ms 合并窗口，模拟重启前要等它落盘。 */
+  await new Promise(function (r) { setTimeout(r, 350); });
   const ChatViewProviderCtor = require('../src/chatView').ChatViewProvider;
   const prevHandler = viewMessageHandler;
   const reloaded = new ChatViewProviderCtor(registeredProvider._extensionUri);
