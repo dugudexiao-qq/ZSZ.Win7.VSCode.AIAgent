@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.16.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.16.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.16.1**：**技能分层 + 经验按场景召回 + 技能可验证**。
+  - **提示词分层**：新增 `src/skills.js` 技能注册表。领域规则（SQL 改法、Win7 命令方言、批量改动、预算）不再全量塞进系统提示，改成**本轮对话命中才注入**。主提示因此从 3614 降到 3421 字符；命中 SQL 场景时只多 171 字符。小模型的注意力不再被一堆无关规则占掉。
+  - **经验按场景召回**：`lessons.recallLessons()` 把经验按「路径 / 命令 / 协议」归类，只注入本轮相关的；**手写的、未归类的经验永远保留**（静默丢用户经验比多带几条更糟）。无上下文时（子任务、定时任务首跑）仍全量注入。
+  - **技能可验证**：每条技能必须过五关——id 规范、有实际内容、非 always 层必须有触发条件、无关文本不能命中、提示链路真的接通。audit 逐条跑，坏掉立刻报。
+  - 另修一个隐蔽 bug：技能触发词用了 `\b` 包中文，而 JS 的 `\b` 只认 ASCII word character，中文前后永远不形成边界——`/\b(查询)\b/` 会静默失配。现在英文词保留边界、中文词去掉，并加了断言钉住。
 - **v1.16.0**：**减少工具往返：grep + 批量 readFile**。
   - 典型任务的循环一直是 `listFiles` → `readFile × N` → 判断，一次任务动辄 5~10 轮。这两个改动直接砍掉往返次数。
   - **新增 `grep` 工具**：`{"tool":"grep","args":{"pattern":"正则","include":".js"}}` 直接返回「文件:行号: 内容」，不用再逐个文件读。复用已有的工作区文件索引（自动跳过 node_modules/.git），文件数上限 400、命中上限 80、单文件 1 MB，正则写错会给出可读错误。

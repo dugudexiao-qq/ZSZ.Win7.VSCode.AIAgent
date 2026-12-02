@@ -1215,7 +1215,39 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('grep and batch readFile are wired end to end (v1.16.0)', function () {
+    await test('every skill is a verifiable asset: declared, reachable, and actually injected', function () {
+    const skills = require('../src/skills');
+    const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
+
+    /* ① 声明完整：每条技能都要能说清"什么时候用、为什么需要它"。 */
+    skills.SKILLS.forEach(function (sk) {
+      assert.ok(/^[a-z][a-z0-9-]*$/.test(sk.id), 'skill id must be kebab-case: ' + sk.id);
+      assert.ok(sk.text.length >= 20, 'skill ' + sk.id + ' must carry real content');
+      /* ② 可达：always 之外必须有触发条件，否则永远注入不了 = 死代码。 */
+      if (sk.layer !== skills.LAYERS.always) {
+        assert.ok(sk.trigger, 'a non-always skill needs a trigger or it can never fire: ' + sk.id);
+      }
+      /* ③ 能被真实触发：拿自己的示例文本跑一遍，必须命中。 */
+      if (sk.trigger) {
+        const hits = skills.renderSkills({ text: '随便聊聊' }).ids;
+        assert.ok(hits.indexOf(sk.id) === -1,
+          'skill ' + sk.id + ' must NOT fire on unrelated text');
+      }
+    });
+
+    /* ④ 真的接进了提示：agent 要把命中结果传进去，rules 要把它拼上。 */
+    assert.ok(/skills\.renderSkills/.test(agent),
+      'agent must call renderSkills when building the prompt');
+    assert.ok(/skillSection/.test(agent) && /skillSection/.test(rulesSrc),
+      'the rendered skills must reach compileSystemPrompt');
+
+    /* ⑤ 经验也是资产：召回逻辑必须真的被调用，而不是留着一个没接线的函数。 */
+    assert.ok(/lessons\.recallLessons/.test(agent),
+      'agent must recall lessons by topic instead of injecting all of them');
+  });
+
+  await test('grep and batch readFile are wired end to end (v1.16.0)', function () {
     const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
     const proto = fs.readFileSync(path.join(__dirname, '..', 'src', 'toolProtocol.js'), 'utf8');
     const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');

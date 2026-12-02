@@ -462,6 +462,79 @@ try {
     assert.strictEqual(out.files[0], 'zz/', 'a directory outranks a same-level file');
   });
 
+  /* ---- 技能注册表（v1.16.1） ---- */
+  check('a skill only fires on its own topic, and never on an unrelated message', function () {
+    const skills = require('../src/skills');
+    assert.ok(skills.SKILLS.length >= 4, 'the registry must have the declared skills');
+
+    assert.deepStrictEqual(skills.renderSkills({ text: '帮我改一下这个慢查询' }).ids, ['sql-review']);
+    assert.deepStrictEqual(skills.renderSkills({ text: '这个 dmp 文件怎么打开' }).ids, ['win7-shell']);
+    assert.deepStrictEqual(skills.renderSkills({ text: '批量重命名所有文件' }).ids, ['batch-edit']);
+    /* 无关的话不能注入任何领域技能：注入一条不适用的规则，模型会照着做错，
+     * 比不注入更糟。 */
+    assert.deepStrictEqual(skills.renderSkills({ text: '今天天气不错' }).ids, [],
+      'an unrelated message must inject nothing');
+    /* 空上下文同理。 */
+    assert.deepStrictEqual(skills.renderSkills({}).ids, []);
+  });
+
+  check('skill triggers survive Chinese text (no \\b border bug)', function () {
+    const skills = require('../src/skills');
+    /* JS 的 \b 只认 ASCII word character：中文关键词前后永远不形成边界，
+     * 用 /\b(查询)\b/ 会静默失配。这条断言把这个坑钉住。 */
+    ['查询', '索引', '数据库'].forEach(function (w) {
+      const hit = skills.renderSkills({ text: '我想优化' + w }).ids;
+      assert.ok(hit.indexOf('sql-review') !== -1, 'Chinese keyword must match: ' + w);
+    });
+    ['批处理', '蓝屏'].forEach(function (w) {
+      const hit = skills.renderSkills({ text: '说说' + w }).ids;
+      assert.ok(hit.indexOf('win7-shell') !== -1, 'Chinese keyword must match: ' + w);
+    });
+  });
+
+  check('repeated matching must not be poisoned by a sticky regex', function () {
+    const skills = require('../src/skills');
+    const first = skills.renderSkills({ text: '慢查询' }).ids;
+    const second = skills.renderSkills({ text: '慢查询' }).ids;
+    const third = skills.renderSkills({ text: '慢查询' }).ids;
+    assert.deepStrictEqual(first, second, 'the second call must give the same answer');
+    assert.deepStrictEqual(second, third, 'and so must the third');
+  });
+
+  check('no skill wording reads as optional (small models obey "尽量" as "skip it")', function () {
+    const skills = require('../src/skills');
+    assert.deepStrictEqual(skills.findVagueWording(), [],
+      'skill text must not contain hedges: they get read as "you may skip this"');
+  });
+
+  /* ---- 经验按场景召回（v1.16.1） ---- */
+  check('lessons are recalled by topic, and hand-written ones always survive', function () {
+    const L = require('../src/lessons');
+    const list = L.normalizeLessons([
+      { id: 'not-found', text: '目标文件不存在时改用 createFile' },
+      { id: 'encoding', text: '命令输出中文乱码是编码问题' },
+      { id: 'arg-missing', text: '必须带 args.path' },
+      { id: 'custom-1', text: '这个项目一律用 pnpm' }
+    ]);
+
+    const fileCtx = L.recallLessons(list, { text: '帮我读这个文件' }).ids;
+    assert.ok(fileCtx.indexOf('not-found') !== -1, 'a file message must recall the file lesson');
+    assert.ok(fileCtx.indexOf('encoding') === -1, 'and must not drag in the shell one');
+
+    const shellCtx = L.recallLessons(list, { text: '这个终端里的脚本报错了' }).ids;
+    assert.ok(shellCtx.indexOf('encoding') !== -1, 'a terminal message must recall the shell lesson');
+    assert.ok(shellCtx.indexOf('not-found') === -1, 'and must not drag in the file one');
+
+    const unrelated = L.recallLessons(list, { text: '你好' }).ids;
+    assert.deepStrictEqual(unrelated, ['custom-1'],
+      'an unrelated message keeps only the hand-written lesson, nothing else');
+
+    /* 没有上下文（子任务/定时任务首跑）时全量注入：此时没有依据判断相关性，
+     * 漏掉经验的代价更大。 */
+    const blind = L.recallLessons(list, {}).ids;
+    assert.strictEqual(blind.length, 4, 'with no context every lesson must be kept');
+  });
+
   /* ---- file import ---- */
 
   check('text decoding handles UTF-8 BOM, UTF-16 LE and GBK', function () {
