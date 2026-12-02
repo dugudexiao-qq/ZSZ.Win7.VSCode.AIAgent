@@ -481,8 +481,10 @@ try {
   check('skill triggers survive Chinese text (no \\b border bug)', function () {
     const skills = require('../src/skills');
     /* JS 的 \b 只认 ASCII word character：中文关键词前后永远不形成边界，
-     * 用 /\b(查询)\b/ 会静默失配。这条断言把这个坑钉住。 */
-    ['查询', '索引', '数据库'].forEach(function (w) {
+     * 用 /\b(查询)\b/ 会静默失配。这条断言把这个坑钉住。
+     * 注意用词选择：孤立的「查询」「索引」太宽（数组索引、文档查询），
+     * 已改由 veto 排除，这里用不会歧义的组合词验证中文匹配本身。 */
+    ['慢查询', '数据库', '建表'].forEach(function (w) {
       const hit = skills.renderSkills({ text: '我想优化' + w }).ids;
       assert.ok(hit.indexOf('sql-review') !== -1, 'Chinese keyword must match: ' + w);
     });
@@ -505,6 +507,37 @@ try {
     const skills = require('../src/skills');
     assert.deepStrictEqual(skills.findVagueWording(), [],
       'skill text must not contain hedges: they get read as "you may skip this"');
+  });
+
+  check('skills do not fire on a word that means something else in code', function () {
+    const skills = require('../src/skills');
+    /* evaluator（eval-skills-edge.js）抓出来的两类真实误判：
+     *   「数组索引越界」是代码语境，不是数据库索引；
+     *   「文档上下文」跟上下文预算无关。
+     * 误注入比漏注入更糟：模型会照着一段完全无关的规范做事。 */
+    assert.deepStrictEqual(skills.renderSkills({ text: '数组索引越界了' }).ids, [],
+      'an array index is not a database index');
+    assert.deepStrictEqual(skills.renderSkills({ text: '看看这段文档的上下文' }).ids, [],
+      'document context is not the context budget');
+
+    /* 但真正的场景必须还能命中，否决词不能把正常用法一起干掉。 */
+    assert.deepStrictEqual(skills.renderSkills({ text: '这个 JOIN 没走索引' }).ids, ['sql-review']);
+    assert.deepStrictEqual(skills.renderSkills({ text: '上下文预算调到多少' }).ids, ['context-budget']);
+  });
+
+  check('SQL keyword matching survives underscores and code structure', function () {
+    const skills = require('../src/skills');
+    /* \b 把 _ 当作 word character，所以 "SQL_NOTE" 当年是匹配不到 "SQL" 的。
+     * 这类标识符在真实代码里极常见，必须能命中。 */
+    ['SQL_NOTE', 'sql_query', 'JOIN_TABLE'].forEach(function (ident) {
+      const got = skills.renderSkills({ text: '改一下 ' + ident + ' 这个字段' }).ids;
+      assert.ok(got.indexOf('sql-review') !== -1, 'an identifier must count as SQL: ' + ident);
+    });
+    /* 孤立的 SELECT 不算：要求 SELECT ... FROM 的完整结构，
+     * 否则"选中这一行"之类的日常说法会天天误命中。 */
+    assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT 这一行' }).ids, [],
+      'a lone SELECT is not SQL');
+    assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT * FROM users' }).ids, ['sql-review']);
   });
 
   /* ---- 经验按场景召回（v1.16.1） ---- */

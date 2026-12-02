@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.16.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.16.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,12 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.16.2**：**技能评测：拿真实样本量出召回率与误注入**。
+  - 新增 `scripts/eval-skills.js`：12 条正向样本 + 6 条无关样本，跑出**召回率 12/12、误注入 0/6**，并报告分层省下的字符数（单轮 474）。
+  - 新增 `scripts/eval-skills-edge.js`：专找反例——看似相关但不该注入、多技能叠加、英文词边界、中英混写、超长文本、病态输入。
+  - **评测抓出两个真实误判**：「数组索引越界」被当成数据库索引、「文档上下文」被当成上下文预算。都修掉了——给技能加了 `veto`（出现即否决），比事后调 trigger 更稳，加关键词不会把已有命中弄坏。
+  - **还修了一个边界 bug**：`\b` 把下划线当 word character，导致 `SQL_NOTE` 这类标识符匹配不到 `SQL`（真实代码里到处都是）。现在改成显式判断「前不是字母数字、后不是字母数字」，下划线允许。
+  - 两个评测脚本都接进 audit：非零退出码就判定失败，**不允许只打印不拦**。
 - **v1.16.1**：**技能分层 + 经验按场景召回 + 技能可验证**。
   - **提示词分层**：新增 `src/skills.js` 技能注册表。领域规则（SQL 改法、Win7 命令方言、批量改动、预算）不再全量塞进系统提示，改成**本轮对话命中才注入**。主提示因此从 3614 降到 3421 字符；命中 SQL 场景时只多 171 字符。小模型的注意力不再被一堆无关规则占掉。
   - **经验按场景召回**：`lessons.recallLessons()` 把经验按「路径 / 命令 / 协议」归类，只注入本轮相关的；**手写的、未归类的经验永远保留**（静默丢用户经验比多带几条更糟）。无上下文时（子任务、定时任务首跑）仍全量注入。
