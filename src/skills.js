@@ -44,6 +44,9 @@ function defineSkill(spec) {
     layer: s.layer,
     heading: String(s.heading || id),
     trigger: s.trigger || null,      // RegExp 或 RegExp 数组，null 表示 always
+    /* 出现即否决：用来排除"这个词在这个句子里其实是别的意思"的情况。
+     * 比事后调 trigger 更稳 —— 加一个关键词不会把已有的命中一起弄坏。 */
+    veto: s.veto || null,
     text: text,
     verify: typeof s.verify === 'function' ? s.verify : null,
     /* 人类可读的"为什么需要它"，审计失败时能说清代价。 */
@@ -62,10 +65,18 @@ const SKILLS = [
     id: 'sql-review',
     layer: LAYERS.topic,
     heading: '改 SQL 之前',
-    /* 注意：不要用 \b 包中文关键词 —— JS 的 \b 只认 ASCII 的 word character，
-     * 「查询」这类中文前后永远不会形成边界，正则静默失配。
-     * 英文词才需要边界（避免 join 命中 joining 之外的东西）。 */
-    trigger: /(\bSQL\b|\bsql\b|查询|慢查询|索引|\bEXPLAIN\b|\bJOIN\b|数据库|建表|迁移)/,
+    /* 关于边界的三个坑（都被 eval-skills-edge.js / selftest 抓到过）：
+     *  ① \b 只认 ASCII word character，中文词前后永远不形成边界 —— 中文一律不加；
+     *  ② 也不能对英文词简单加 \b：SQL_NOTE 里 SQL 后面是下划线，而 \b 把 _ 当作
+     *     word character，于是 "SQL_NOTE" 匹配不到 "SQL"。这里用显式判断：
+     *     前面不能是字母数字（避免 MSQL、xsql），后面不能是字母数字（避免
+     *     SQLite 被当成 SQL），但**下划线是允许的** —— 它正是标识符的常见分隔。
+     *  ③ 「索引」「查询」这类词有代码语境的歧义（数组索引），单靠一个词命中会
+     *     误判，所以配了 veto 一起判断。 */
+    trigger: /(SELECT\s+[\s\S]{0,200}?FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|\bWHERE\b|慢查询|数据库|建表|迁移|表结构|\bEXPLAIN\b|(^|[^A-Za-z0-9])SQL([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])sql([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])JOIN([^A-Za-z0-9]|$))/,
+    /* 这些词命中后还要排除代码语境（数组下标 / 文档上下文），否则一句
+     * "数组索引越界" 就会白白注入一段数据库规范。 */
+    veto: /(数组|下标|字符串|列表|切片|文档的?上下文)/,
     text: '## 改 SQL 之前\n' +
       '- 先打开对应的 mapper / DAO / Repository 核对**真实的 WHERE 条件**，不要凭接口名猜。\n' +
       '- 过滤条件下推到 SQL（WHERE / JOIN ON），不要全表捞出后在应用层 filter。\n' +
@@ -99,6 +110,9 @@ const SKILLS = [
     layer: LAYERS.topic,
     heading: '上下文与预算',
     trigger: /(上下文|context|预算|budget|token|历史条数|maxContextChars)/i,
+    /* 「上下文」在别的语境里是"文档上下文 / 代码上下文"，跟预算没关系。
+     * 只要出现这些词就不注入，避免为一句无关的话撑出两百字预算规则。 */
+    veto: /(文档的?上下文|代码上下文|上下文菜单|contextmenu|selectioncontext)/i,
     text: '## 上下文与预算\n' +
       '- 本机是内网 Win7，装了带文件拦截的安全驱动：**文件读写密度**和请求体积都会放大风险。\n' +
       '- 一次读多个文件用 readFile 的 paths（最多 12 个），比逐个读更省往返，也更不容易触发拦截。',
@@ -136,6 +150,21 @@ function matches(skill, ctx) {
   const haystack = String(c.text || '') + ' ' +
     (Array.isArray(c.tools) ? c.tools.join(' ') : '');
   if (!haystack.trim()) { return false; }
+
+  /* 先看否决词：命中即判定"这轮说的不是这件事"，无论 trigger 是否匹配。
+   * 顺序很重要 —— 先否决再匹配，避免为一个已被排除的场景做无用计算。 */
+  if (skill.veto) {
+    const vetos = Array.isArray(skill.veto) ? skill.veto : [skill.veto];
+    for (let v = 0; v < vetos.length; v++) {
+      const ve = vetos[v];
+      if (ve instanceof RegExp) {
+        ve.lastIndex = 0;
+        if (ve.test(haystack)) { return false; }
+      } else if (haystack.includes(String(ve))) {
+        return false;
+      }
+    }
+  }
 
   const triggers = Array.isArray(skill.trigger) ? skill.trigger : [skill.trigger];
   for (let i = 0; i < triggers.length; i++) {

@@ -1215,7 +1215,31 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('every skill is a verifiable asset: declared, reachable, and actually injected', function () {
+    await test('skill evaluation scripts exist and actually gate on recall + precision', function () {
+    const evalPath = path.join(__dirname, 'eval-skills.js');
+    const edgePath = path.join(__dirname, 'eval-skills-edge.js');
+    assert.ok(fs.existsSync(evalPath), 'eval-skills.js must exist: it measures recall and precision');
+    assert.ok(fs.existsSync(edgePath), 'eval-skills-edge.js must exist: it hunts for false positives');
+
+    const evalSrc = fs.readFileSync(evalPath, 'utf8');
+    const edgeSrc = fs.readFileSync(edgePath, 'utf8');
+    assert.ok(/召回率/.test(evalSrc) && /误注入/.test(evalSrc),
+      'the evaluator must report both recall and false injections');
+    assert.ok(/process\.exitCode/.test(evalSrc) && /process\.exitCode/.test(edgeSrc),
+      'both evaluators must fail the build when they find a problem, not just print');
+
+    /* 真正的门槛：跑一遍，非零退出码就算失败。 */
+    const { execFileSync } = require('child_process');
+    [evalPath, edgePath].forEach(function (file) {
+      try {
+        execFileSync(process.execPath, [file], { stdio: 'ignore', timeout: 60000 });
+      } catch (e) {
+        assert.fail(path.basename(file) + ' reported problems — run it by hand to see which case');
+      }
+    });
+  });
+
+  await test('every skill is a verifiable asset: declared, reachable, and actually injected', function () {
     const skills = require('../src/skills');
     const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
     const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
