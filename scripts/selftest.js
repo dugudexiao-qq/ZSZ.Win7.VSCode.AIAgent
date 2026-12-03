@@ -568,6 +568,103 @@ try {
     assert.strictEqual(blind.length, 4, 'with no context every lesson must be kept');
   });
 
+  /* ---- 图片识别（v1.17.0） ---- */
+  check('image magic bytes are trusted over the file extension', function () {
+    const vision = require('../src/vision');
+    /* 扩展名可以随便改，内容不会撒谎。1x1 的 GIF 只有 35 字节，
+     * 不能让"长度不足 12"提前把它判成无效。 */
+    assert.strictEqual(vision.sniffMime(Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')), 'image/png');
+    assert.strictEqual(vision.sniffMime(Buffer.from('ffd8ffe000104a464946', 'hex')), 'image/jpeg');
+    assert.strictEqual(vision.sniffMime(Buffer.from('474946383961', 'hex')), 'image/gif');
+    assert.strictEqual(vision.sniffMime(Buffer.from('424d0011223344', 'hex')), 'image/bmp');
+    assert.strictEqual(vision.sniffMime(Buffer.from('RIFF1234WEBPVP8 ', 'binary')), 'image/webp');
+    /* 一段文本改名成 .png 必须被识破 —— 否则模型只会回一句 invalid image，
+     * 用户完全不知道哪里错了。 */
+    assert.strictEqual(vision.sniffMime(Buffer.from('this is just text, not a picture')), '');
+  });
+
+  check('only known image extensions are accepted', function () {
+    const vision = require('../src/vision');
+    ['.png', '.PNG', '.jpg', '.JPEG', '.gif', '.webp', '.bmp'].forEach(function (ext) {
+      assert.ok(vision.isImagePath('a' + ext), 'must accept ' + ext);
+    });
+    ['.txt', '.pdf', '.svg', '.docx', ''].forEach(function (ext) {
+      assert.ok(!vision.isImagePath('a' + ext), 'must reject ' + ext);
+    });
+  });
+
+  check('a message with images becomes multimodal content; one without stays a plain string', function () {
+    const vision = require('../src/vision');
+    const withImg = vision.toWireContent({
+      content: '这是什么',
+      images: [{ mime: 'image/png', base64: 'AAAA' }]
+    });
+    assert.ok(Array.isArray(withImg), 'a message with images must become a content array');
+    assert.deepStrictEqual(withImg[0], { type: 'text', text: '这是什么' });
+    assert.strictEqual(withImg[1].type, 'image_url');
+    assert.strictEqual(withImg[1].image_url.url, 'data:image/png;base64,AAAA');
+
+    /* 关键：没有图片时必须还是字符串。改成数组会让 compact / 记忆条 /
+     * 经验抽取里所有 m.content.indexOf(...) 静默算错。 */
+    assert.strictEqual(vision.toWireContent({ content: 'hi' }), 'hi');
+    assert.strictEqual(vision.toWireContent({ content: 'hi', images: [] }), 'hi');
+    /* 图片数据坏了也不能产出空数组。 */
+    assert.strictEqual(vision.toWireContent({ content: 'hi', images: [{ base64: '' }] }), 'hi');
+  });
+
+  check('old images drop out of the history but their text stays', function () {
+    const vision = require('../src/vision');
+    const img = function (n) { return { name: n, mime: 'image/png', base64: 'AA', bytes: 100 }; };
+    const history = [];
+    /* 造 10 条带图消息，上限是 6 张。 */
+    for (let i = 0; i < 10; i++) {
+      history.push({ role: 'user', content: '图 ' + i, images: [img('p' + i + '.png')] });
+    }
+    const out = vision.trimImagesInHistory(history);
+    const keptImages = out.reduce(function (n, m) { return n + (Array.isArray(m.images) ? m.images.length : 0); }, 0);
+    assert.strictEqual(keptImages, vision.MAX_IMAGES_IN_HISTORY,
+      'only the newest ' + vision.MAX_IMAGES_IN_HISTORY + ' images may stay');
+
+    /* 文字一条不能少：用户的问题还在，只是老图不再发送。 */
+    assert.strictEqual(out.length, history.length, 'no message may be dropped, only its images');
+    assert.strictEqual(out[0].content, '图 0', 'the oldest text must survive');
+    assert.strictEqual(out[0].images, undefined, 'but its image must be gone');
+
+    /* 原始数组不能被改动 —— 下一轮还要拿它重新算。 */
+    assert.strictEqual(history[0].images.length, 1, 'trimImagesInHistory must not mutate the input');
+  });
+
+  check('readImage rejects oversized, empty and non-image files with a readable reason', function () {
+    const vision = require('../src/vision');
+    const fsmod = require('fs');
+    const os = require('os');
+    const pathmod = require('path');
+    const dir = fsmod.mkdtempSync(pathmod.join(os.tmpdir(), 'zsz-vision-'));
+
+    assert.throws(function () { vision.readImage(pathmod.join(dir, 'nope.png')); },
+      /读不到|不是文件/, 'a missing file must say so');
+
+    const empty = pathmod.join(dir, 'empty.png');
+    fsmod.writeFileSync(empty, '');
+    assert.throws(function () { vision.readImage(empty); }, /空文件/, 'an empty file must be rejected');
+
+    const badExt = pathmod.join(dir, 'a.txt');
+    fsmod.writeFileSync(badExt, 'hello');
+    assert.throws(function () { vision.readImage(badExt); }, /不支持的图片格式/, 'a .txt must be rejected by extension');
+
+    /* 真 PNG 头，让魔数通过，再看体积分支。 */
+    const ok = pathmod.join(dir, 'ok.png');
+    fsmod.writeFileSync(ok, Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.alloc(200)
+    ]));
+    const img = vision.readImage(ok);
+    assert.strictEqual(img.mime, 'image/png');
+    assert.ok(img.base64.length > 0, 'a valid png must produce base64');
+    assert.strictEqual(img.bytes, 16 + 200, 'bytes must be the real file size');
+
+    fsmod.rmSync(dir, { recursive: true, force: true });
+  });
+
   /* ---- file import ---- */
 
   check('text decoding handles UTF-8 BOM, UTF-16 LE and GBK', function () {
@@ -1105,12 +1202,13 @@ try {
     assert.strictEqual(props['win7Agent.constraints.deniedTools'].default.indexOf('runCommand'), -1, 'runCommand must not be blacklisted by default');
     const factoryRules = props['win7Agent.defaultRules'].default.join('\n');
     assert.ok(!/不修改任何文件|默认只做解释和建议/.test(factoryRules), 'factory rules must NOT forbid writing files');
-    assert.strictEqual(manifest.contributes.commands.length, 25);
+    assert.strictEqual(manifest.contributes.commands.length, 26);
     const ids = manifest.contributes.commands.map(function (c) { return c.command; });
     assert.ok(ids.indexOf('win7Agent.switchProfile') !== -1, 'model-profile switcher command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleShellConfirm') !== -1, 'shell-confirmation toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleSubtaskMode') !== -1, 'subtask-mode toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.manageLessons') !== -1, 'auto-lesson manager command must exist');
+    assert.ok(ids.indexOf('win7Agent.importImage') !== -1, 'image import command must exist (v1.17.0)');
     assert.strictEqual(props['win7Agent.autoLearn'].default, true, 'auto-lesson learning must default ON');
     ['win7Agent.showChanges', 'win7Agent.showChangeDiff', 'win7Agent.clearChanges', 'win7Agent.toggleChangeTracking'].forEach(function (id) {
       assert.ok(ids.indexOf(id) === -1, 'change-ledger command must be removed: ' + id);

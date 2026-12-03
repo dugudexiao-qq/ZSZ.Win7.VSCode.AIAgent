@@ -2038,11 +2038,62 @@
   var pasteSeenAt = 0;
   inputEl.addEventListener('paste', function (e) {
     pasteSeenAt = Date.now();
+    /* v1.17.0：先看剪贴板里有没有图片（截图工具复制出来的都是这种）。
+     * 有图就只发图，不要再把同时带的文件名文本也插进去 —— 那会变成
+     * "image.png" 一行没用的文字。 */
+    var imgFiles = [];
+    try {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var ii = 0; ii < items.length; ii++) {
+        if (items[ii].kind === 'file' && /^image\//.test(items[ii].type || '')) {
+          var f = items[ii].getAsFile();
+          if (f) { imgFiles.push(f); }
+        }
+      }
+    } catch (err) { /* 拿不到就当没有 */ }
+    if (imgFiles.length) {
+      if (e.preventDefault) { e.preventDefault(); }
+      imgFiles.forEach(readPastedImage);
+      return;
+    }
     var text = '';
     try { text = (e.clipboardData || window.clipboardData).getData('text/plain') || ''; } catch (err) { /* 留空 */ }
     if (e.preventDefault) { e.preventDefault(); }
     if (text) { insertTextAtCaret(text); }
   });
+
+  /* 把粘贴进来的 File 读成 base64 交给宿主。webview 里拿不到文件的真实路径
+   * （安全限制），所以这里不走"路径"那条路，直接把数据递过去。 */
+  function readPastedImage(file) {
+    if (!file) { return; }
+    if (file.size > 4 * 1024 * 1024) {
+      hostMessageNotice('图片「' + (file.name || '粘贴的图片') + '」超过 4 MB，请先压缩再粘贴');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var result = String(reader.result || '');
+      var comma = result.indexOf(',');
+      if (comma < 0) { return; }
+      vscode.postMessage({
+        type: 'pasteImage',
+        name: file.name || ('粘贴-' + new Date().toISOString().slice(11, 19) + '.png'),
+        mime: file.type || 'image/png',
+        base64: result.slice(comma + 1)
+      });
+    };
+    reader.onerror = function () {
+      hostMessageNotice('读取粘贴的图片失败');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function hostMessageNotice(text) {
+    if (phaseText) {
+      phaseText.textContent = text;
+      phaseText.className = 'ptext';
+    }
+  }
   inputEl.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'v') {
       setTimeout(function () {

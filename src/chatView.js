@@ -10,6 +10,8 @@ const snapLib = require('./snapshots');
 const fileIndex = require('./fileIndex');
 const failure = require('./failure');
 const schedulerLib = require('./scheduler');
+/* v1.17.0：图片识别的体积/类型校验。 */
+const vision = require('./vision');
 
 const EXT_ID = manifest.publisher + '.' + manifest.name;
 
@@ -681,6 +683,66 @@ class ChatViewProvider {
 
   getAttachments() { return this._attachments.slice(); }
 
+  /* v1.17.0：接收面板粘贴进来的图片。
+   * 面板只能给出 base64（webview 拿不到真实路径），所以这里直接构造 image
+   * 对象，不经过 vision.readImage —— 那条路是读文件的。但体积/类型校验仍要
+   * 做一遍，否则一个 50MB 的粘贴会把请求体撑爆。
+   */
+  _acceptPastedImage(msg, entry) {
+    const name = String((msg && msg.name) || '粘贴的图片');
+    const base64 = String((msg && msg.base64) || '');
+    if (!base64) {
+      this._post({ type: 'notice', text: '［图片］读取失败：没有拿到数据' }, false);
+      return;
+    }
+    const bytes = Math.floor(base64.length * 3 / 4);
+    if (bytes > vision.MAX_IMAGE_BYTES) {
+      this._post({
+        type: 'notice',
+        text: '［图片］「' + name + '」约 ' + (bytes / 1024 / 1024).toFixed(1) +
+          ' MB，超过单张 ' + (vision.MAX_IMAGE_BYTES / 1024 / 1024) + ' MB 上限'
+      }, false);
+      return;
+    }
+    /* 魔数校验：桌面截图工具给的都是真图片，但"从网页复制的 data URL"
+     * 偶尔会是别的类型，提前拦下来比让模型报 invalid image 好懂。 */
+    const buf = Buffer.from(base64.slice(0, 64), 'base64');
+    const sniffed = vision.sniffMime(buf);
+    const mime = sniffed || String(msg.mime || 'image/png');
+    if (!sniffed) {
+      this._post({ type: 'notice', text: '［图片］「' + name + '」不是有效的图片文件' }, false);
+      return;
+    }
+    this.addImageMessage({ name: name, mime: mime, base64: base64, bytes: bytes },
+      '请直接看这张图回答');
+  }
+
+  /* v1.17.0：把一张图片挂到对话里。
+   *
+   * 和 addContextMessage 的区别：那条把整段文字塞进 content，这条只把
+   * 图片放在 message.images 上，content 仍是一句简短说明。
+   * 为什么这么做 —— content 必须是字符串：compact / 记忆条 / 经验抽取都靠
+   * .indexOf / .length 判断内容，改成数组它们会静默算错而不是报错。
+   */
+  addImageMessage(image, label) {
+    const id = 'img-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+    const text = '［图片］' + (image && image.name ? image.name : '未命名') +
+      '（' + (label || '已附加，请直接看图回答') + '）';
+    this._history.push({ role: 'user', content: text, images: [image] });
+    const meta = {
+      id: id,
+      name: (image && image.name) || '未命名图片',
+      kind: 'image',
+      chars: 0,
+      truncated: false,
+      bytes: (image && image.bytes) || 0
+    };
+    this._attachments.push(meta);
+    this._post({ type: 'file', text: '［图片］' + meta.name, path: meta.name }, true);
+    this._post({ type: 'attachment', item: meta }, true);
+    return id;
+  }
+
   /* 取消一条导入：从对话历史里摘掉对应的上下文内容，输入框上方的标签同步消失。
    * 这样「移除标签」不是纯视觉操作——模型下一轮真的看不到那份文件了。 */
   _removeAttachment(id, entry) {
@@ -688,6 +750,19 @@ class ChatViewProvider {
     if (idx < 0) { return; }
     const item = this._attachments[idx];
     this._attachments.splice(idx, 1);
+    /* 图片消息与文字导入的标记不同：图片靠 message.images 认，不靠 content 前缀。
+     * 从后往前找，摘掉最近那条带图的 —— 否则连点两次 × 会摘错。 */
+    if (item.kind === 'image') {
+      for (let i = this._history.length - 1; i >= 0; i--) {
+        const m = this._history[i];
+        if (m && m.role === 'user' && Array.isArray(m.images) && m.images.length) {
+          this._history.splice(i, 1);
+          break;
+        }
+      }
+      this._post({ type: 'attachmentRemoved', id: id }, false);
+      return;
+    }
     const marker = '以下是我导入的文件《' + item.name + '》';
     for (let i = this._history.length - 1; i >= 0; i--) {
       const m = this._history[i];
@@ -827,6 +902,8 @@ class ChatViewProvider {
         return this._sendMentionFiles(entry, !!msg.force);
       case 'dropFiles':
         return this._resolveDrops(Array.isArray(msg.files) ? msg.files : [], entry);
+      case 'pasteImage':
+        return this._acceptPastedImage(msg, entry);
       case 'removeAttachment':
         return this._removeAttachment(String(msg.id || ''), entry);
       case 'lessons':

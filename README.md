@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.16.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.17.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.17.0**：**图片识别（PNG / JPG / GIF / WebP / BMP）**。
+  - 三种入口：命令面板「导入图片到聊天」、**直接 Ctrl+V 粘贴截图**、拖拽图片文件。
+  - 图片以 base64 随请求发往支持 vision 的模型；**历史 message.content 始终是字符串**——图片单独放在 `message.images` 上，只在发请求那一刻展开成多模态 content。
+    - 为什么这么做：`compact` / 记忆条 / 经验抽取全靠 `m.content.indexOf(...)` 和 `.length`，一旦把 content 改成数组，这些地方会**静默算错而不是报错**，比崩溃更难查。
+  - **图片不占上下文预算**：历史裁剪只算文字长度；同时只保留最近 6 张图，更早的图片从消息上摘掉（文字保留），避免每轮把历史图片重发一遍。
+  - 校验用**魔数**而不是扩展名：把 .txt 改名成 .png 会被识破并给出「不是有效的图片文件」，而不是让模型回一句 invalid image。单张上限 4 MB，单条最多 4 张。
+  - 提示词补了一句：看图先描述关键信息（文字/数字/报错原文），看不清就说看不清，不要编。
 - **v1.16.2**：**技能评测：拿真实样本量出召回率与误注入**。
   - 新增 `scripts/eval-skills.js`：12 条正向样本 + 6 条无关样本，跑出**召回率 12/12、误注入 0/6**，并报告分层省下的字符数（单轮 474）。
   - 新增 `scripts/eval-skills-edge.js`：专找反例——看似相关但不该注入、多技能叠加、英文词边界、中英混写、超长文本、病态输入。

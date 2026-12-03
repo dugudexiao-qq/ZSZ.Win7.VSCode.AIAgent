@@ -11,6 +11,8 @@ const runtime = require('./src/runtime');
 const { ChatViewProvider } = require('./src/chatView');
 const { checkConnection } = require('./src/llmClient');
 const fileImport = require('./src/fileImport');
+/* v1.17.0：图片识别（PNG/JPG 等）。 */
+const vision = require('./src/vision');
 const rules = require('./src/rules');
 const lessonsLib = require('./src/lessons');
 const endpoint = require('./src/endpoint');
@@ -1347,6 +1349,43 @@ function activate(context) {
       }
       if (failed.length) {
         vscode.window.showErrorMessage(APP + ': ' + failed.length + ' 个文件导入失败 - ' + failed.join('；'));
+      }
+      await vscode.commands.executeCommand('win7Agent.chatView.focus');
+    })
+  );
+
+  /* v1.17.0：导入图片（PNG / JPG / GIF / WebP / BMP）。
+   * 与 importFile 分开：图片不走"读成文本"那条路，而是原样编码成 base64
+   * 挂在消息上，由 vision.js 在发请求时展开成多模态 content。 */
+  context.subscriptions.push(
+    vscode.commands.registerCommand('win7Agent.importImage', async function () {
+      const uris = await vscode.window.showOpenDialog({
+        canSelectMany: true,
+        canSelectFolders: false,
+        canSelectFiles: true,
+        filters: {
+          '图片': vision.supportedExts().map(function (e) { return e.slice(1); })
+        }
+      });
+      if (!uris || !uris.length) { return; }
+      if (!provider) { return; }
+      const done = [];
+      const failed = [];
+      for (let i = 0; i < uris.length; i++) {
+        const fp = uris[i].fsPath;
+        try {
+          const img = vision.readImage(fp);
+          provider.addImageMessage(img, '请直接看这张图回答');
+          done.push(img.name + '（' + (img.bytes / 1024).toFixed(0) + ' KB）');
+        } catch (e) {
+          failed.push(path.basename(fp) + '：' + (e && e.message ? e.message : String(e)));
+        }
+      }
+      if (done.length) {
+        vscode.window.showInformationMessage(APP + ': 已附加 ' + done.length + ' 张图片，列在输入框上方（点 × 可移除）。');
+      }
+      if (failed.length) {
+        vscode.window.showErrorMessage(APP + ': ' + failed.length + ' 张图片导入失败 - ' + failed.join('；'));
       }
       await vscode.commands.executeCommand('win7Agent.chatView.focus');
     })
