@@ -373,7 +373,8 @@ async function main() {
   const ext = require('../extension');
   await ext.activate(context);
 
-  assert.strictEqual(Object.keys(commands).length, 25, 'all 25 commands must be registered');
+  assert.strictEqual(Object.keys(commands).length, 26, 'all 26 commands must be registered (v1.17.0 adds importImage)');
+  assert.ok(commands['win7Agent.importImage'], 'the image import command must be registered');
   assert.ok(commands['win7Agent.checkUpdate'], 'the update-check command must be registered');
   assert.ok(registeredProvider, 'webview provider must be registered');
   assert.ok(commands['win7Agent.toggleWriteMode'], 'write-mode toggle must be registered');

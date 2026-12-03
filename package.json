@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.16.2",
+  "version": "1.17.0",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -59,6 +59,7 @@
     "onCommand:win7Agent.manageLessons",
     "onCommand:win7Agent.showPrompt",
     "onCommand:win7Agent.importFile",
+    "onCommand:win7Agent.importImage",
     "onCommand:win7Agent.exportAnswer",
     "onCommand:win7Agent.exportDiagnostics",
     "onCommand:win7Agent.auditSettings",
@@ -161,6 +162,11 @@
       {
         "command": "win7Agent.importFile",
         "title": "导入文件到聊天 (Import File into Chat)",
+        "category": "ZSZ.Win7.VSCode.AIAgent"
+      },
+      {
+        "command": "win7Agent.importImage",
+        "title": "导入图片到聊天 (Import Image into Chat)",
         "category": "ZSZ.Win7.VSCode.AIAgent"
       },
       {

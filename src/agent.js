@@ -23,6 +23,8 @@ const fileImport = require('./fileImport');
 const fileIndex = require('./fileIndex');
 /* v1.16.1：领域技能按需注入（提示词分层）。 */
 const skills = require('./skills');
+/* v1.17.0：图片识别（PNG/JPG 等）。 */
+const vision = require('./vision');
 
 /* 取最近几条用户消息拼成一段文本，供 skills.matches 判断"这轮在聊什么"。
  * 只取用户侧：assistant 自己写的内容会污染匹配（它可能顺口提到 SQL，
@@ -236,6 +238,23 @@ function takeRecent(history, maxMessages, maxChars) {
     dropped: list.length - picked.length,
     lost: list.slice(0, list.length - picked.length)
   };
+}
+
+/* v1.17.0：统计一条消息里的图片总体积。
+ * 不参与历史裁剪（图片本来就不该挤占文字预算），只用于：
+ *  ① 超限时给出能懂的错误（"图片共 12.3 MB，请求体太大"）；
+ *  ② 面板上显示"这轮带了 3 张图，约 4.1 MB"，让用户知道代价在哪里。 */
+function imageBytesOf(messages) {
+  let total = 0;
+  let count = 0;
+  (Array.isArray(messages) ? messages : []).forEach(function (m) {
+    const imgs = Array.isArray(m && m.images) ? m.images : [];
+    imgs.forEach(function (img) {
+      total += Number(img && img.bytes) || 0;
+      count += 1;
+    });
+  });
+  return { count: count, bytes: total };
 }
 
 function subtaskLimit(config) {
@@ -1092,7 +1111,16 @@ async function runAgent(params) {
   // Two windows now: message count AND a character budget. The second one is
   // what actually protects a small model's context.
   const recent = takeRecent(history, historyLimit(config), contextCharLimit(config));
-  const convo = [{ role: 'system', content: systemPrompt }].concat(recent.messages);
+  /* v1.17.0：图片只在发请求这一刻展开成多模态 content。
+   * ① 历史里的 message.content 始终是字符串 —— compact / 记忆条 / 经验抽取
+   *    都靠 .indexOf / .length，改成数组会让它们静默算错。
+   * ② 只保留最近几张：再往前的图片从消息上摘掉（文字留着），否则每轮都把
+   *    历史图片重发一遍，token 直接爆。 */
+  const imageMessages = vision.trimImagesInHistory(recent.messages).map(function (m) {
+    if (!Array.isArray(m.images) || !m.images.length) { return m; }
+    return Object.assign({}, m, { content: vision.toWireContent(m) });
+  });
+  const convo = [{ role: 'system', content: systemPrompt }].concat(imageMessages);
   const toolCtx = {
     token: token,
     emit: emit,
@@ -1432,6 +1460,7 @@ module.exports = {
   historyLimit,
   contextCharLimit,
   takeRecent,
+  imageBytesOf,
   needsAutoRetry,
   MAX_RESULT_CHARS,
   DEFAULT_MAX_CONTEXT_CHARS,
