@@ -3,7 +3,7 @@
 const vscode = require('vscode');
 const manifest = require('../package.json');
 const { isLocalEndpoint } = require('./llmClient');
-const { normalizeRules, normalizeConstraints, sanitizeRule, compileSystemPrompt, MAX_RULES } = require('./rules');
+const { normalizeRules, normalizeConstraints, sanitizeRule, compileSystemPrompt, MAX_RULES, MAX_RULE_CHARS } = require('./rules');
 const lessonsLib = require('./lessons');
 const profilesLib = require('./profiles');
 const scheduler = require('./scheduler');
@@ -11,6 +11,13 @@ const scheduler = require('./scheduler');
 const SECRET_KEY = 'win7Agent.apiKey';
 const MEMORY_RULES_KEY = 'win7Agent.memoryRules';
 const MEMORY_LESSONS_KEY = 'win7Agent.lessons';
+/* v1.18.1：工作区规则。
+ * 存 globalState（而不是 workspaceState），因为 workspaceState 在文件夹
+ * 被移除时会跟着丢——用户临时关掉一个工作区再打开，规则不该消失。
+ * 键里带工作区指纹，所以换工作区自然读不到上一份，也就"自动清空"了，
+ * 不需要监听窗口切换去做删除（少一个可能出错的环节）。 */
+const WORKSPACE_RULES_KEY = 'win7Agent.workspaceRules.';
+const WORKSPACE_PROJECT_KEY = 'win7Agent.projectRules.';
 
 let ctx = null;
 let output = null;
@@ -207,16 +214,35 @@ async function setMemoryRules(list) {
 async function addMemoryRule(text) {
   const rule = sanitizeRule(text);
   if (!rule) { return { ok: false, message: '规则不能为空' }; }
+  /* v1.18.1：超长要明说。以前 sanitizeRule 悄悄 slice(0,200)，
+   * 用户写了一大段、实际只有前 200 字进了提示，后面全丢；
+   * 界面看起来"记住了"，AI 收到的是半句话。 */
+  const raw = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
+  const truncated = raw.length > MAX_RULE_CHARS;
   const current = getMemoryRules();
   if (current.some(function (r) { return r.toLowerCase() === rule.toLowerCase(); })) {
     return { ok: false, message: '这条规则已经记住了' };
   }
   if (current.length >= MAX_RULES) {
-    return { ok: false, message: '规则数量已达上限 ' + MAX_RULES + ' 条，请先删掉一条' };
+    /* 不再静默丢弃：明确告诉用户满了，以及为什么满了会出问题。 */
+    return {
+      ok: false,
+      full: true,
+      message: '规则已达上限 ' + MAX_RULES + ' 条。上限之外的要求不会进入提示词（AI 根本看不到），' +
+        '请先删掉一条再添加，或把多条合并成一条。'
+    };
   }
   current.push(rule);
   const persisted = await setMemoryRules(current);
-  return { ok: true, count: current.length, persisted: persisted, message: '已记住：' + rule };
+  return {
+    ok: true,
+    count: current.length,
+    persisted: persisted,
+    truncated: truncated,
+    message: (truncated
+      ? '已记住（原文 ' + raw.length + ' 字，超出 ' + MAX_RULE_CHARS + ' 字的部分已截断）：' + rule
+      : '已记住：' + rule)
+  };
 }
 
 async function removeMemoryRule(index) {
@@ -230,6 +256,76 @@ async function removeMemoryRule(index) {
 async function clearMemoryRules() {
   await setMemoryRules([]);
   return { ok: true, count: 0 };
+}
+
+/* ---- 工作区级规则（v1.18.1）----
+ *
+ * 需求：有一层"本项目必须遵守"的规则，换工作区时自动清空。
+ *
+ * 实现取巧点：不做"监听切换 → 删除旧规则"，而是把工作区指纹放进存储键里。
+ *   · 换工作区 → 键变了 → 自然读不到上一份，等效于清空；
+ *   · 切回原工作区 → 同一个键 → 规则还在（这比"清空后不可恢复"友好，
+ *     用户误关窗口不该丢规则）；
+ *   · 全程没有需要维护的清理逻辑，也就没有清理漏掉的 bug。
+ *
+ * 指纹用工作区根目录的绝对路径做 hash：同一台机器路径唯一，
+ * 也不依赖 workspace.name（同名文件夹很常见）。 */
+function workspaceKeyRoot() {
+  const folders = (vscode.workspace && vscode.workspace.workspaceFolders) || [];
+  if (!folders.length) { return ''; }
+  const p = String(folders[0].uri && folders[0].uri.fsPath || '').replace(/\\/g, '/').toLowerCase();
+  if (!p) { return ''; }
+  /* 简单稳定的字符串 hash，不需要密码学强度，只要路径 -> 短键可复现。 */
+  let h = 5381;
+  for (let i = 0; i < p.length; i++) { h = ((h << 5) + h + p.charCodeAt(i)) | 0; }
+  return String(h >>> 0);
+}
+
+function workspaceRulesKey() {
+  const k = workspaceKeyRoot();
+  return k ? WORKSPACE_RULES_KEY + k : '';
+}
+
+function projectRulesKey() {
+  const k = workspaceKeyRoot();
+  return k ? WORKSPACE_PROJECT_KEY + k : '';
+}
+
+function getWorkspaceRules() {
+  const key = workspaceRulesKey();
+  if (!key || !ctx) { return []; }
+  try {
+    return normalizeRules(ctx.globalState.get(key, []));
+  } catch (e) {
+    log('workspace rules unavailable: ' + e.message);
+    return [];
+  }
+}
+
+async function setWorkspaceRules(list) {
+  const key = workspaceRulesKey();
+  const rules = normalizeRules(list);
+  if (!key) { return { ok: false, message: '当前没有打开工作区，工作区规则无处存放' }; }
+  if (!ctx) { return { ok: false, message: '扩展尚未就绪' }; }
+  await ctx.globalState.update(key, rules);
+  return { ok: true, count: rules.length };
+}
+
+function getProjectRules() {
+  const key = projectRulesKey();
+  if (!key || !ctx) { return []; }
+  try {
+    return normalizeRules(ctx.globalState.get(key, []));
+  } catch (e) { return []; }
+}
+
+async function setProjectRules(list) {
+  const key = projectRulesKey();
+  const rules = normalizeRules(list);
+  if (!key) { return { ok: false, message: '当前没有打开工作区' }; }
+  if (!ctx) { return { ok: false, message: '扩展尚未就绪' }; }
+  await ctx.globalState.update(key, rules);
+  return { ok: true, count: rules.length };
 }
 
 /* ---- auto-lessons (separate store, separate budget) ----
@@ -645,6 +741,8 @@ function getEffectivePrompt() {
     basePrompt: config.systemPrompt,
     defaultRules: config.defaultRules,
     memoryRules: getMemoryRules(),
+    workspaceRules: getWorkspaceRules(),
+    projectRules: getProjectRules(),
     lessons: getLessons(),
     rememberRules: config.rememberRules,
     constraints: config.constraints,
@@ -837,6 +935,11 @@ module.exports = {
   addMemoryRule,
   removeMemoryRule,
   clearMemoryRules,
+  getWorkspaceRules,
+  setWorkspaceRules,
+  getProjectRules,
+  setProjectRules,
+  workspaceKeyRoot,
   getLessons,
   setLessons,
   addLesson,

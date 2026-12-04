@@ -686,7 +686,7 @@ async function main() {
     assert.ok(/## 经验教训/.test(withLessons), 'lessons need their own section');
     assert.ok(withLessons.indexOf('单次写入上限 20000 字符') !== -1, 'lesson text must be injected');
     const rulePart = withLessons.split('## 经验教训')[0];
-    assert.ok(rulePart.indexOf('## 长期通用要求') !== -1, 'user rules section must stay');
+    assert.ok(rulePart.indexOf('长期通用要求') !== -1, 'user rules section must stay');
     assert.ok(rulePart.indexOf('单次写入上限') === -1, 'a lesson must not masquerade as a user rule');
     // 删掉之后必须真的消失，否则「管理经验」是假的
     const without = rules.compileSystemPrompt({ basePrompt: 'base', lessons: [], constraints: { readOnly: true } });
@@ -1215,7 +1215,30 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('sessions run independently: per-session tokens and targeted delivery (v1.18.0)', function () {
+    await test('rules are three-tiered, loud when full, and never silently dropped (v1.18.1)', function () {
+    const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
+    const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+
+    /* ① 三层都要参与渲染：漏一层等于那层规则白写。 */
+    ['projectRules', 'workspaceRules'].forEach(function (k) {
+      assert.ok(rulesSrc.indexOf(k) !== -1, k + ' must be rendered into the prompt');
+    });
+    /* ② 强约束措辞：不能退回"请遵守"式软话。 */
+    assert.ok(/违反其中任何一条/.test(rulesSrc),
+      'the rules block must state the consequence of breaking a rule');
+    /* ③ 工作区规则必须按工作区指纹存键，否则换工作区会串。 */
+    assert.ok(/WORKSPACE_RULES_KEY \+ k/.test(runtimeSrc),
+      'workspace rules must be keyed by a workspace fingerprint');
+    assert.ok(/workspaceKeyRoot/.test(runtimeSrc), 'the fingerprint helper must exist');
+    /* ④ 超限要能报出来，不能只 slice 了事。 */
+    assert.ok(/normalizeRulesDetailed/.test(rulesSrc), 'dropped/truncated rules must be reportable');
+    assert.ok(/dropped: dropped/.test(rulesSrc), 'the detailed normaliser must return the dropped list');
+    /* ⑤ 加规则时超限必须失败并给理由，不能"看起来记住了"。 */
+    assert.ok(/full: true/.test(runtimeSrc),
+      'adding a rule beyond the cap must fail loudly (full: true)');
+  });
+
+  await test('sessions run independently: per-session tokens and targeted delivery (v1.18.0)', function () {
     const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
 
     /* 运行态必须按会话存，不能是单例字段。 */

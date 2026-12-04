@@ -244,6 +244,20 @@ const LESSON_TOPICS = {
   'protocol': ['arg-missing', 'unknown-tool']
 };
 
+/* v1.18.1：一条经验可以同时属于多个场景。
+ *
+ * 以前的教训：「编码」只归在 shell 类，于是一句"这个文件读出来是乱码"
+ * （没提命令、没提终端）就召不回那条经验 —— 而乱码在文件读写里同样常见。
+ * 漏召回比多带一条贵得多：多带一条只是浪费几十字，漏掉就是重踩一次坑。
+ *
+ * 这里只登记"确实跨场景"的几条，不是把所有经验都扩成万能。
+ */
+const EXTRA_TOPICS = {
+  'encoding': ['path'],
+  'not-found': ['shell'],     /* 命令里找不到文件也常见 */
+  'too-long': ['shell']
+};
+
 /* 场景 -> 触发词。中文不要用 \b（JS 的 \b 只认 ASCII word character）。 */
 const TOPIC_TRIGGERS = {
   path: /(文件|目录|路径|读|写|新建|覆盖|编码|file|path|read|write|create|save)/i,
@@ -251,13 +265,28 @@ const TOPIC_TRIGGERS = {
   protocol: /(工具|调用|tool|参数|args|格式)/
 };
 
-function topicOfLesson(id) {
+/* 返回这条经验所属的全部场景（v1.18.1 起可能是多个）。
+ * 空数组 = 没有归类 = 永远注入（用户手写的经验走这条）。 */
+function topicsOfLesson(id) {
   const key = String(id || '');
+  const out = [];
   const names = Object.keys(LESSON_TOPICS);
   for (let i = 0; i < names.length; i++) {
-    if (LESSON_TOPICS[names[i]].indexOf(key) !== -1) { return names[i]; }
+    if (LESSON_TOPICS[names[i]].indexOf(key) !== -1 && out.indexOf(names[i]) === -1) {
+      out.push(names[i]);
+    }
   }
-  return '';
+  const extra = EXTRA_TOPICS[key];
+  if (Array.isArray(extra)) {
+    extra.forEach(function (t) { if (out.indexOf(t) === -1) { out.push(t); } });
+  }
+  return out;
+}
+
+/* 兼容旧调用：返回第一个场景名。 */
+function topicOfLesson(id) {
+  const list = topicsOfLesson(id);
+  return list.length ? list[0] : '';
 }
 
 /**
@@ -288,9 +317,13 @@ function recallLessons(lessons, ctx) {
   const kept = [];
   const dropped = [];
   list.forEach(function (l) {
-    const topic = topicOfLesson(l.id);
+    const topics = topicsOfLesson(l.id);
     /* 没归类的经验永远带上 —— 可能是用户手写的，丢了就是静默失效。 */
-    if (!topic || hitTopics[topic]) { kept.push(l); } else { dropped.push(l.id); }
+    if (!topics.length) { kept.push(l); return; }
+    /* 任一场景命中就注入（v1.18.1）：一条经验可能跨多个场景，
+     * 只要有一个说得上就带上，不再只认第一个。 */
+    const hit = topics.some(function (t) { return Boolean(hitTopics[t]); });
+    if (hit) { kept.push(l); } else { dropped.push(l.id); }
   });
   return {
     list: kept,

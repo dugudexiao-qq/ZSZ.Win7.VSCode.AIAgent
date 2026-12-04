@@ -1336,7 +1336,12 @@ class ChatViewProvider {
         history: turnHistory,
         token: token,
         unattended: unattended,
-        rules: { memoryRules: runtime.getMemoryRules(), lessons: runtime.getLessons() },
+        rules: {
+          memoryRules: runtime.getMemoryRules(),
+          workspaceRules: runtime.getWorkspaceRules(),
+          projectRules: runtime.getProjectRules(),
+          lessons: runtime.getLessons()
+        },
         autoLearn: config.autoLearn,
         /* 跨轮复用同一份失败追踪表，让「上一轮报错、这一轮才修好」也能
          * 沉淀成经验（只认同一工具的成功，换话题不会误记）。 */

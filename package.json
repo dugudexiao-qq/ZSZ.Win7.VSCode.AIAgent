@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.18.0",
+  "version": "1.18.1",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -56,6 +56,7 @@
     "onCommand:win7Agent.openSettingsJson",
     "onCommand:win7Agent.addRule",
     "onCommand:win7Agent.manageRules",
+    "onCommand:win7Agent.manageWorkspaceRules",
     "onCommand:win7Agent.manageLessons",
     "onCommand:win7Agent.showPrompt",
     "onCommand:win7Agent.importFile",
@@ -147,6 +148,11 @@
       {
         "command": "win7Agent.manageRules",
         "title": "长期要求：管理规则与约束 (Manage Rules & Constraints)",
+        "category": "ZSZ.Win7.VSCode.AIAgent"
+      },
+      {
+        "command": "win7Agent.manageWorkspaceRules",
+        "title": "工作区规则 (Workspace Rules)",
         "category": "ZSZ.Win7.VSCode.AIAgent"
       },
       {

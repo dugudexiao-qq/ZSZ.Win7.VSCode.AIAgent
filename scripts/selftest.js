@@ -540,6 +540,47 @@ try {
     assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT * FROM users' }).ids, ['sql-review']);
   });
 
+  /* ---- 规则分层与硬约束格式（v1.18.1） ---- */
+  check('project, workspace and long-term rules all reach the prompt, in that order', function () {
+    const rules = require('../src/rules');
+    const p = rules.compileSystemPrompt({
+      basePrompt: '你是助手。',
+      projectRules: ['本项目接口必须写注释'],
+      workspaceRules: ['本目录禁用 var'],
+      memoryRules: ['回答末尾标注出处'],
+      constraints: { readOnly: true, planMode: 'off', deniedTools: [], allowedReadGlobs: ['**/*'], subtaskMode: true }
+    });
+    assert.ok(p.indexOf('本项目接口必须写注释') !== -1, 'project rules must reach the prompt');
+    assert.ok(p.indexOf('本目录禁用 var') !== -1, 'workspace rules must reach the prompt');
+    assert.ok(p.indexOf('回答末尾标注出处') !== -1, 'long-term rules must reach the prompt');
+    /* 层级从硬到软：项目 > 工作区 > 长期。模型读到的顺序就是优先级。 */
+    assert.ok(p.indexOf('本项目必须遵守') < p.indexOf('当前工作区规则'), 'project rules come first');
+    assert.ok(p.indexOf('当前工作区规则') < p.indexOf('长期通用要求'), 'workspace rules come before long-term');
+    /* 强约束措辞：这是"说了不听"的主要对策，不能退化成"请遵守"。 */
+    assert.ok(/违反其中任何一条，这次回答就算失败/.test(p),
+      'the rules block must state the consequence, not just say "please follow"');
+    /* 必须排在工具说明之前，否则会被 900 字工具描述冲淡。 */
+    assert.ok(p.indexOf('用户硬性要求') < p.indexOf('## 工具能力'),
+      'the rules block must come before the tool section');
+  });
+
+  check('the rule cap is enforced loudly, never by silently dropping rules', function () {
+    const rules = require('../src/rules');
+    const many = [];
+    for (let i = 0; i < rules.MAX_RULES + 5; i++) { many.push('规则编号 ' + i); }
+
+    const detailed = rules.normalizeRulesDetailed(many);
+    assert.strictEqual(detailed.rules.length, rules.MAX_RULES);
+    assert.strictEqual(detailed.dropped.length, 5, 'every dropped rule must be accounted for');
+    assert.ok(detailed.dropped[0].indexOf('规则编号 ' + rules.MAX_RULES) !== -1,
+      'the dropped list must name the actual rules');
+
+    const long = 'x'.repeat(rules.MAX_RULE_CHARS + 30);
+    const t = rules.normalizeRulesDetailed([long]);
+    assert.strictEqual(t.truncated.length, 1, 'an over-long rule must be flagged as truncated');
+    assert.strictEqual(t.rules[0].length, rules.MAX_RULE_CHARS);
+  });
+
   /* ---- 经验按场景召回（v1.16.1） ---- */
   check('lessons are recalled by topic, and hand-written ones always survive', function () {
     const L = require('../src/lessons');
@@ -552,11 +593,21 @@ try {
 
     const fileCtx = L.recallLessons(list, { text: '帮我读这个文件' }).ids;
     assert.ok(fileCtx.indexOf('not-found') !== -1, 'a file message must recall the file lesson');
-    assert.ok(fileCtx.indexOf('encoding') === -1, 'and must not drag in the shell one');
+    /* v1.18.1：encoding 现在同时属于 path 和 shell（乱码在文件读写里同样常见），
+     * 所以"读文件"场景下它应该被带上，而不是被排除。
+     * 之前的断言写的是"不能带进来"，那正是漏召回的原因之一。 */
+    assert.ok(fileCtx.indexOf('encoding') !== -1,
+      'a file message must also recall the encoding lesson (it applies to reads too)');
+    assert.ok(fileCtx.indexOf('arg-missing') === -1,
+      'but a tool-protocol lesson must NOT be dragged in by a file message');
 
     const shellCtx = L.recallLessons(list, { text: '这个终端里的脚本报错了' }).ids;
     assert.ok(shellCtx.indexOf('encoding') !== -1, 'a terminal message must recall the shell lesson');
-    assert.ok(shellCtx.indexOf('not-found') === -1, 'and must not drag in the file one');
+    /* not-found 也跨场景（命令里找不到文件很常见），终端场景带上是对的。 */
+    assert.ok(shellCtx.indexOf('not-found') !== -1,
+      'a terminal message must also recall not-found (commands hit it constantly)');
+    assert.ok(shellCtx.indexOf('arg-missing') === -1,
+      'but a tool-protocol lesson must NOT be dragged in by a terminal message');
 
     const unrelated = L.recallLessons(list, { text: '你好' }).ids;
     assert.deepStrictEqual(unrelated, ['custom-1'],
@@ -1202,13 +1253,14 @@ try {
     assert.strictEqual(props['win7Agent.constraints.deniedTools'].default.indexOf('runCommand'), -1, 'runCommand must not be blacklisted by default');
     const factoryRules = props['win7Agent.defaultRules'].default.join('\n');
     assert.ok(!/不修改任何文件|默认只做解释和建议/.test(factoryRules), 'factory rules must NOT forbid writing files');
-    assert.strictEqual(manifest.contributes.commands.length, 26);
+    assert.strictEqual(manifest.contributes.commands.length, 27);
     const ids = manifest.contributes.commands.map(function (c) { return c.command; });
     assert.ok(ids.indexOf('win7Agent.switchProfile') !== -1, 'model-profile switcher command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleShellConfirm') !== -1, 'shell-confirmation toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleSubtaskMode') !== -1, 'subtask-mode toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.manageLessons') !== -1, 'auto-lesson manager command must exist');
     assert.ok(ids.indexOf('win7Agent.importImage') !== -1, 'image import command must exist (v1.17.0)');
+    assert.ok(ids.indexOf('win7Agent.manageWorkspaceRules') !== -1, 'workspace-rule manager must exist (v1.18.1)');
     assert.strictEqual(props['win7Agent.autoLearn'].default, true, 'auto-lesson learning must default ON');
     ['win7Agent.showChanges', 'win7Agent.showChangeDiff', 'win7Agent.clearChanges', 'win7Agent.toggleChangeTracking'].forEach(function (id) {
       assert.ok(ids.indexOf(id) === -1, 'change-ledger command must be removed: ' + id);

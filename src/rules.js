@@ -31,6 +31,38 @@ function sanitizeRule(text) {
     .slice(0, MAX_RULE_CHARS);
 }
 
+/* v1.18.1：分拣规则，把"被丢弃/被截断"的事实摊开来给用户看。
+ *
+ * 以前 normalizeRules 静默 slice 到 MAX_RULES，第 21 条起凭空消失，
+ * 而界面上还好好列着 —— 用户写了一条规则、AI 根本没收到，这就是
+ * "我说了它不听"最隐蔽的一种。现在返回 dropped / truncated 两份清单，
+ * 由调用方（规则管理器）明确告知用户。 */
+function normalizeRulesDetailed(list) {
+  const out = [];
+  const seen = Object.create(null);
+  const dropped = [];
+  const truncated = [];
+  const arr = Array.isArray(list) ? list : [];
+  for (let i = 0; i < arr.length; i++) {
+    const raw = String(arr[i] === undefined || arr[i] === null ? '' : arr[i]);
+    if (raw.trim().length > MAX_RULE_CHARS) {
+      truncated.push(raw.trim());
+    }
+    /* 超过条数上限的，后面全部记进 dropped（而不是悄悄 break）。 */
+    if (out.length >= MAX_RULES) {
+      if (raw.trim()) { dropped.push(raw.trim()); }
+      continue;
+    }
+    const rule = sanitizeRule(arr[i]);
+    if (!rule) { continue; }
+    const key = rule.toLowerCase();
+    if (seen[key]) { continue; }
+    seen[key] = true;
+    out.push(rule);
+  }
+  return { rules: out, dropped: dropped, truncated: truncated };
+}
+
 function normalizeRules(list) {
   const out = [];
   const seen = Object.create(null);
@@ -129,10 +161,37 @@ function compileSystemPrompt(params) {
   const all = normalizeRules(defaults.concat(memory));
   const sections = [];
   if (base) { sections.push(base); }
-  if (all.length) {
+  /* v1.18.1：规则段改"强约束"写法。
+   *
+   * 原来是一句"## 长期通用要求（…优先于你的默认习惯）"+ 编号列表。
+   * 问题在于它长得像背景资料，而后面还有 900+ 字的工具说明和 600+ 字的
+   * 工作方式 —— 小模型按篇幅分配注意力，一条 30 字的规则很容易被淹掉。
+   *
+   * 现在：① 用分隔线把它框成一块独立的硬约束；② 明说"违反即任务失败"，
+   * 这比"请遵守"的约束力强得多；③ 层级从高到低排：项目规则 > 工作区规则
+   * > 长期规则，让模型一眼看出哪条更硬。 */
+  const projectRules = normalizeRules(p.projectRules);
+  const workspaceRules = normalizeRules(p.workspaceRules);
+  if (all.length || projectRules.length || workspaceRules.length) {
+    const lines = [];
+    if (projectRules.length) {
+      lines.push('【本项目必须遵守（换工作区后失效）】');
+      projectRules.forEach(function (r, i) { lines.push('  ' + (i + 1) + '. ' + r); });
+    }
+    if (workspaceRules.length) {
+      lines.push('【当前工作区规则（只在这个目录生效）】');
+      workspaceRules.forEach(function (r, i) { lines.push('  ' + (i + 1) + '. ' + r); });
+    }
+    if (all.length) {
+      lines.push('【长期通用要求（对所有项目生效）】');
+      all.forEach(function (r, i) { lines.push('  ' + (i + 1) + '. ' + r); });
+    }
     sections.push(
-      '## 长期通用要求（用户设定，对每一轮对话都生效，优先于你的默认习惯）\n' +
-      all.map(function (r, i) { return (i + 1) + '. ' + r; }).join('\n')
+      '============================ 用户硬性要求 ============================\n' +
+      '以下每一条都是用户的明确要求。**违反其中任何一条，这次回答就算失败**，' +
+      '不是"可以商量的建议"。动手前先扫一遍，产出前再核对一遍。\n' +
+      lines.join('\n') + '\n' +
+      '====================================================================='
     );
   }
   // Lessons learned from earlier tool failures that were actually fixed.
@@ -320,6 +379,8 @@ function checkToolCall(call, rawConstraints) {
 
 module.exports = {
   MAX_RULES: MAX_RULES,
+  MAX_RULE_CHARS: MAX_RULE_CHARS,
+  normalizeRulesDetailed: normalizeRulesDetailed,
   MAX_RULE_CHARS: MAX_RULE_CHARS,
   DEFAULT_CONSTRAINTS: DEFAULT_CONSTRAINTS,
   sanitizeRule: sanitizeRule,

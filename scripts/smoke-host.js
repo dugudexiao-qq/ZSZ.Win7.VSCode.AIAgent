@@ -373,7 +373,7 @@ async function main() {
   const ext = require('../extension');
   await ext.activate(context);
 
-  assert.strictEqual(Object.keys(commands).length, 26, 'all 26 commands must be registered (v1.17.0 adds importImage)');
+  assert.strictEqual(Object.keys(commands).length, 27, 'all 27 commands must be registered (v1.18.1 adds manageWorkspaceRules)');
   assert.ok(commands['win7Agent.importImage'], 'the image import command must be registered');
   assert.ok(commands['win7Agent.checkUpdate'], 'the update-check command must be registered');
   assert.ok(registeredProvider, 'webview provider must be registered');
@@ -480,6 +480,34 @@ async function main() {
   assert.ok(Array.isArray(globalStore['win7Agent.memoryRules']), 'rules must be persisted to globalState');
   assert.strictEqual(runtime.getRuleSummary().memoryCount, 1);
   console.log('  PASS  a standing rule is remembered and persisted in globalState');
+
+  /* v1.18.1：工作区规则按工作区隔离，换工作区自然读不到上一份。
+   * 关键验证：不是"切换时删除了旧规则"，而是键随路径变化 ——
+   * 所以切回来还能拿到（误关窗口不丢规则）。 */
+  {
+    await runtime.setWorkspaceRules(['本工作区禁用 var', '接口必须写注释']);
+    assert.strictEqual(runtime.getWorkspaceRules().length, 2, 'workspace rules must persist');
+    const key1 = runtime.workspaceKeyRoot();
+    assert.ok(key1, 'opening a workspace must produce a fingerprint key');
+
+    /* 模拟换工作区：路径变了 -> 指纹变了 -> 读到空的。 */
+    const original = vscodeStub.workspace.workspaceFolders;
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'c:/another/workspace' }, name: 'other' }];
+    assert.strictEqual(runtime.getWorkspaceRules().length, 0,
+      'a different workspace must NOT see the previous workspace rules');
+    assert.notStrictEqual(runtime.workspaceKeyRoot(), key1, 'the fingerprint must change with the path');
+
+    /* 切回来：规则还在（这是有意的 —— 误关窗口不该丢规则）。 */
+    vscodeStub.workspace.workspaceFolders = original;
+    assert.strictEqual(runtime.getWorkspaceRules().length, 2,
+      'switching back must still find the rules (closing a folder is not deleting them)');
+
+    /* 清空只影响本工作区。 */
+    await runtime.setWorkspaceRules([]);
+    assert.strictEqual(runtime.getWorkspaceRules().length, 0);
+    assert.ok(runtime.getMemoryRules().length > 0, 'clearing workspace rules must not touch long-term rules');
+    console.log('  PASS  workspace rules are scoped by workspace and die with it');
+  }
 
   /* v1.11.16 regression: typing in the rules picker and hitting Enter used to be
    * a no-op (or worse, deleted whatever row the filter landed on). Enter must
@@ -990,6 +1018,24 @@ async function main() {
 
   assert.strictEqual(callCount, 2, 'one tool round + one final answer');
   assert.ok(/回答一律使用简体中文/.test(firstSystemPrompt), 'shipped default rules must reach the system prompt');
+  /* v1.18.1：以前只测"规则存进去了"，没测"规则真的发给了模型"。
+   * 这两件事可以同时为假 —— 存储层全绿、提示里一条没有，用户就是
+   * 感觉"我说了它不听"。这里拿真实请求体逐条核对。 */
+  {
+    const remembered = runtime.getMemoryRules();
+    assert.ok(remembered.length > 0, 'the test needs at least one remembered rule to check');
+    remembered.forEach(function (rule) {
+      assert.ok(firstSystemPrompt.indexOf(rule) !== -1,
+        'a remembered rule must appear verbatim in the real prompt: ' + rule);
+    });
+    /* 规则段落必须排在"工具能力"之前：排在后面会被一大堆工具说明冲淡，
+     * 这是"说了不听"的常见成因。 */
+    const ruleAt = firstSystemPrompt.indexOf('用户硬性要求');
+    const toolAt = firstSystemPrompt.indexOf('## 工具能力');
+    assert.ok(ruleAt !== -1, 'the rules section must exist in the real prompt');
+    assert.ok(toolAt === -1 || ruleAt < toolAt,
+      'the rules section must come BEFORE the tool section, or it gets buried');
+  }
   assert.ok(/所有回答末尾加一句：已核对/.test(firstSystemPrompt), 'remembered rule must reach the system prompt');
   assert.ok(/运行约束/.test(firstSystemPrompt) && /优先级/.test(firstSystemPrompt), 'constraints + priority must be injected');
   assert.ok(/## 工作区文件/.test(firstSystemPrompt), 'the workspace file list must be injected up front');

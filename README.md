@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.18.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.18.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.18.1**：**规则三层化 + 硬约束措辞 + 工作区规则层**。
+  - 用户反馈"长期要求没被很好执行"。查下来不是没送到模型（端到端验证过），而是**规则太弱、还可能悄悄丢**。
+  - **规则段改成硬约束块**：从 `## 长期通用要求（…优先于你的默认习惯）` 改成带分隔线的独立区块，明写「**违反其中任何一条，这次回答就算失败**」。工具说明有 900+ 字、工作方式 600+ 字，一条 30 字的规则原来信息占比不到 3%，现在被框出来了。
+  - **三层规则，层级从硬到软**：项目规则 > 当前工作区规则 > 长期通用要求。同一段里按顺序列出，模型读到的顺序就是优先级。
+  - **新增「工作区规则」**（命令：`工作区规则`）：本目录必须遵守的规则，**换工作区自动失效**。实现上不做"切换时删除"，而是把工作区路径指纹放进存储键（`win7Agent.workspaceRules.<hash>`）——换工作区自然读不到，切回来规则还在（误关窗口不该丢规则）。
+  - **超限不再静默丢弃**：规则上限 20 条、单条 200 字。以前超出直接 `slice` 掉，界面还列着、AI 根本收不到 —— 这是"我说了它不听"最隐蔽的一种。现在 `addMemoryRule` 返回 `full: true` 明确告知，`normalizeRulesDetailed` 能列出被丢/被截断的具体条目。
+  - **经验召回放宽**：`encoding`、`not-found`、`too-long` 三条经验改成跨场景（`EXTRA_TOPICS`）。以前"这个文件读出来是乱码"召不回编码经验，因为那条只归在"命令"类。漏召回比多带一条贵得多。
 - **v1.18.0**：**多会话并行：一个任务跑着，可以切走干别的**。
   - 以前 `_busy` / `_cts` / `_liveReplyText` 都是**单例字段**，含义是"整个扩展只有一轮在跑"。切会话要等、新开对话要等，都是这个前提的产物。
   - 现在运行态按会话隔离：`_runs[sessionId] = { cts, liveText, ... }`。`_busy` 等改成**访问器**，几百处读取它们的代码一行没改，语义自动从"扩展在跑"变成"当前会话在跑"。
