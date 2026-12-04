@@ -1392,7 +1392,16 @@
 
       var meta = document.createElement('span');
       meta.className = 's-meta';
-      meta.textContent = relTime(s.updatedAt);
+      /* v1.18.0：正在跑的会话标出来。用户切走后还能知道"那个还在跑"，
+       * 否则会以为它被中断了。 */
+      if (s.running) {
+        var runDot = document.createElement('span');
+        runDot.className = 's-running';
+        runDot.textContent = '●';
+        runDot.title = '这个对话正在运行';
+        meta.appendChild(runDot);
+      }
+      meta.appendChild(document.createTextNode(relTime(s.updatedAt)));
 
       item.appendChild(mark);
       item.appendChild(title);
@@ -2517,6 +2526,15 @@
         // activeId 变了才换屏幕；同一会话只刷新下拉列表（避免误清屏）。
         switchScreen(msg.activeId, msg.count || 0, false);
         renderSessionList(msg.items, msg.activeId);
+        break;
+      /* v1.18.0：别的会话在后台有动静。这里只做两件事：
+       *  ① 收到 done 时把列表刷新一下（那个会话的运行中标记该消失了）；
+       *  ② 其余一律忽略 —— 正文绝不渲染到当前会话里。
+       * 这条消息的存在本身就说明宿主已经做好了隔离，前端不必再判 sessionId。 */
+      case 'bgActivity':
+        if (msg.kind === 'done' || msg.kind === 'sessions') {
+          vscode.postMessage({ type: 'sessionListRefresh' });
+        }
         break;
       case 'cleared':
         messagesEl.textContent = '';

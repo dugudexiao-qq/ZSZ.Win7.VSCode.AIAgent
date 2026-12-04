@@ -1215,7 +1215,31 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('skill evaluation scripts exist and actually gate on recall + precision', function () {
+    await test('sessions run independently: per-session tokens and targeted delivery (v1.18.0)', function () {
+    const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+
+    /* 运行态必须按会话存，不能是单例字段。 */
+    assert.ok(/this\._runs = Object\.create\(null\)/.test(cv),
+      'runs must be keyed by session id');
+    assert.ok(/get _busy\(\) \{ return Boolean\(this\._run\(\)\.cts\); \}/.test(cv),
+      '_busy must be derived from the current session token, not stored globally');
+    /* 切会话不能再被"正在回复"挡住。 */
+    assert.ok(!/switchSession\(id\) \{\s*if \(this\._busy\)/.test(cv),
+      'switchSession must not refuse while another session is running');
+    assert.ok(!/newSession\(\) \{\s*if \(this\._busy\)/.test(cv),
+      'newSession must not refuse while another session is running');
+    /* 事件投递必须按会话过滤，否则 A 的正文会串到 B 的面板。 */
+    assert.ok(/_postToSession/.test(cv), 'events must go through per-session delivery');
+    assert.ok(/bgActivity/.test(cv), 'other sessions must only receive a background ping, never the body');
+    /* 控制消息（done/error）必须广播，否则排队的那条永远等不到。 */
+    assert.ok(/const CONTROL = \{ done: 1, error: 1/.test(cv),
+      'control messages must reach every view or the queue stalls');
+    /* 退出时要把所有会话的令牌都取消。 */
+    assert.ok(/this\._runningIds\.forEach/.test(cv),
+      'dispose must cancel every running session, not just the active one');
+  });
+
+  await test('skill evaluation scripts exist and actually gate on recall + precision', function () {
     const evalPath = path.join(__dirname, 'eval-skills.js');
     const edgePath = path.join(__dirname, 'eval-skills-edge.js');
     assert.ok(fs.existsSync(evalPath), 'eval-skills.js must exist: it measures recall and precision');
