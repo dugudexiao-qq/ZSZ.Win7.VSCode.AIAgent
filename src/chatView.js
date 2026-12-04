@@ -59,16 +59,25 @@ class ChatViewProvider {
      * 小模型常见的「这轮没修好、下一轮才修好」需要能接上，否则经验只在
      * 单次 run 内有效，多数真实修复都会被丢掉。只存内存，不落盘。 */
     this._fixMaps = Object.create(null);
-    this._cts = null;
-    this._busy = false;
+    /* v1.18.0：多会话并行。
+     *
+     * 以前 _busy / _cts / _liveReplyText 全是单例字段，含义是"整个扩展只有
+     * 一轮在跑"。要做到「A 会话在跑时切到 B 会话再发一条」，运行态必须按
+     * 会话隔离 —— 否则切会话会把 A 的取消令牌和正在生成的正文一起换掉，
+     * A 那一轮就成了孤儿：还在跑、还在发事件、但没人能停它。
+     *
+     * this._runs[sessionId] = { cts, liveText, liveReply, liveExtra, startedAt }
+     *
+     * _busy / _cts / _liveReplyText 改成访问器（见类定义末尾的 get/set），
+     * 永远读写「当前会话」的那一份。这样几百处读取它们的代码一行都不用改，
+     * 语义却自动变成"当前会话是否在跑"。
+     */
+    this._runs = Object.create(null);
     /* 本轮尚未落进历史的占用：工具结果（宿主从 agent 的 usage 事件得知）与
      * 正在流式生成的回复（按 delta 累加）。进度条要「实时动」，靠的就是这两项；
-     * 否则一轮里只在发送和结束各跳一次。 */
-    this._liveExtra = 0;
-    this._liveReply = 0;
-    /* 编辑器标签关闭 / 面板重建会销毁 webview。保留本轮已生成的正文，
-     * 重新打开时先重放历史，再补这一段，不能让用户对着空白面板等。 */
-    this._liveReplyText = '';
+     * 否则一轮里只在发送和结束各跳一次。
+     * v1.18.0 起这三项也随会话隔离（见 _run 访问器），
+     * 不然切到 B 会话会看到 A 的实时字数在跳。 */
     this._memoryTimer = null;
     /* 定时任务撞上正在回复时的等待队列：宿主侧排队，这一轮结束立刻接着跑。
      * 前端那条队列是「用户手动打的字」，两者互不干扰。落盘是为了让用户在
@@ -119,12 +128,8 @@ class ChatViewProvider {
     return this._fixMaps[key];
   }
 
-  _sessionItems() {
-    const active = this._activeId;
-    return this._sessions.map(function (s) {
-      return { id: s.id, title: s.title, count: s.history.length, updatedAt: s.updatedAt, active: s.id === active };
-    });
-  }
+  /* _sessionItems 已移到类末尾，和运行态访问器放在一起（v1.18.0：
+   * 列表要带上 running 标记，逻辑依赖 isSessionBusy）。 */
 
   /* 只发列表与当前会话，屏幕内容由 webview 自己按会话保存快照后恢复。 */
   _publishSessions() {
@@ -140,37 +145,57 @@ class ChatViewProvider {
     runtime.saveSessions({ activeId: this._activeId, items: this._sessions });
   }
 
+  /* v1.18.0：可以在当前会话回复期间新开一个 —— 这正是"一个任务跑着、
+   * 另开一个聊别的"的入口。原来这里拒绝，是因为运行态全局唯一。 */
   newSession() {
-    if (this._busy) {
-      this._post({ type: 'notice', text: '正在回复，等这一轮结束再新开对话。' }, false);
-      return;
-    }
     const s = this._blankSession();
     this._sessions.unshift(s);
-    while (this._sessions.length > runtime.MAX_SESSIONS) { this._sessions.pop(); }
+    /* v1.18.0：超上限时要挤掉最旧的，但**正在跑的会话不能挤** ——
+     * 挤掉之后它那一轮还在跑，回答会写进一个已经不在列表里的会话，
+     * 用户重启后什么都找不到。从尾部往前找第一个空闲的会话挤掉。 */
+    while (this._sessions.length > runtime.MAX_SESSIONS) {
+      let victim = -1;
+      for (let i = this._sessions.length - 1; i >= 0; i--) {
+        if (!this.isSessionBusy(this._sessions[i].id)) { victim = i; break; }
+      }
+      if (victim < 0) { break; }   // 全在跑：宁可暂时超限，也不丢跑到一半的会话
+      this._sessions.splice(victim, 1);
+    }
     this._activeId = s.id;
     this._history = s.history;
     this._attachments = [];
     this._lastAnswer = '';
+    this._syncBusyToViews();
     this._publishSessions();
     this._saveSessions();
     this._replay();
   }
 
+  /* v1.18.0：切换会话不再要求"先等这一轮结束"。
+   *
+   * 原来这里有一道 `if (this._busy) 拒绝` —— 它假设全局只有一轮在跑。
+   * 现在运行态按会话隔离（见 _run），切走只是换 _history 引用：
+   * 原会话那一轮在自己的 sid 上继续跑，事件也只会投给显示它的视图，
+   * 不会污染新会话。 */
   switchSession(id) {
-    if (this._busy) {
-      this._post({ type: 'notice', text: '正在回复，等这一轮结束再切换对话。' }, false);
-      return;
-    }
     const s = this._findSession(id);
     if (!s || s.id === this._activeId) { return; }
     this._activeId = s.id;
     this._history = s.history;
     this._attachments = [];
     this._lastAnswer = '';
+    /* 切回来时把"这个会话是否在跑"同步给面板：它可能在后台跑了很久。 */
+    this._syncBusyToViews();
     this._publishSessions();
     this._saveSessions();
     this._replay();
+    /* 这个会话如果还有另一轮在后台跑，把已生成的正文补上，别让用户对着
+     * 半截内容等。 */
+    const run = this._run(s.id);
+    if (run.cts && run.liveText) {
+      this._post({ type: 'start', sid: s.id }, false);
+      this._post({ type: 'delta', text: run.liveText, sid: s.id }, false);
+    }
   }
 
   /* 删掉一个对话。删的是当前对话就切到列表里剩下的第一个；只剩这一个时
@@ -197,14 +222,18 @@ class ChatViewProvider {
     this._saveSessions();
   }
 
-  /* 首条消息当会话名，列表里才认得出是哪一轮对话。 */
-  _touchSessionTitle(text) {
-    const s = this._findSession(this._activeId);
+  /* 首条消息当会话名，列表里才认得出是哪一轮对话。
+   * v1.18.0：显式传 sid —— 后台会话跑完时 _activeId 可能已经是别的会话，
+   * 按 _activeId 改名会把标题写到错误的会话上。 */
+  _touchSessionTitle(text, sid) {
+    const s = this._findSession(sid || this._activeId);
     if (!s) { return; }
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (clean && (!s.title || s.title === '新对话')) { s.title = clean.slice(0, 28); }
     s.updatedAt = Date.now();
     this._saveSessions();
+    /* 标题变了要通知列表，否则后台会话跑完标题不刷新。 */
+    this._publishSessions();
   }
 
   /* The transcript lives only in the webview DOM: closing the panel (or
@@ -532,29 +561,33 @@ class ChatViewProvider {
   }
 
   /* 本轮上下文增长的两个来源：agent 报的 usage（工具结果等临时消息）、
-   * 尚未写完的回复正文（delta 累计）。run 结束时清零，改用落库后的真实值。 */
-  _trackMemory(evt) {
+   * 尚未写完的回复正文（delta 累计）。run 结束时清零，改用落库后的真实值。
+   *
+   * v1.18.0：sid 必须显式传。以前它读写 this._liveExtra / this._liveReply，
+   * 那是"当前会话"的量；后台会话的事件落到前台会话上，进度条就是乱的。 */
+  _trackMemory(evt, sid) {
     if (!evt || !evt.type) { return; }
+    const run = this._run(sid || this._activeId);
     if (evt.type === 'usage') {
-      this._liveExtra = Math.max(0, Number(evt.extraChars) || 0);
-      this._scheduleMemory();
+      run.liveExtra = Math.max(0, Number(evt.extraChars) || 0);
+      if ((sid || this._activeId) === this._activeId) { this._scheduleMemory(); }
       return;
     }
     if (evt.type === 'delta') {
-      this._liveReply += String(evt.text || '').length;
-      this._liveReplyText += String(evt.text || '');
-      this._scheduleMemory();
+      run.liveReply += String(evt.text || '').length;
+      run.liveText += String(evt.text || '');
+      if ((sid || this._activeId) === this._activeId) { this._scheduleMemory(); }
       return;
     }
     /* 新一轮（或另一段回答）从零开始计回复长度，避免上段正文重复计算。 */
     if (evt.type === 'start') {
-      this._liveReply = 0;
-      this._liveReplyText = '';
+      run.liveReply = 0;
+      run.liveText = '';
       return;
     }
     if (evt.type === 'busy' && evt.value === false) {
-      this._liveExtra = 0;
-      this._liveReply = 0;
+      run.liveExtra = 0;
+      run.liveReply = 0;
     }
   }
 
@@ -872,24 +905,112 @@ class ChatViewProvider {
     this._post({ type: 'attachments', items: [] }, false);
   }
 
+  /* _busy 是派生值（cts 是否存在），所以这里只能写 cts，不能写 _busy。
+   * 保留这个方法是为了兼容已有的几十处 _setBusy(true/false) 调用。 */
   _setBusy(value) {
-    this._busy = Boolean(value);
+    if (value) {
+      /* 置忙：确保有一个令牌。已经有就不动（尊重正在跑的那一轮）。 */
+      if (!this._run().cts) { this._run().cts = new vscode.CancellationTokenSource(); }
+    } else {
+      const run = this._run();
+      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } run.cts = null; }
+    }
+  }
+
+  /* v1.18.0：**这是多会话并行的关键。**
+   *
+   * 背景：_post 会把消息广播给所有 webview。单会话时没问题，多个会话同时跑
+   * 时就成了灾难 —— A 会话流的正文会出现在 B 会话的聊天区里。
+   *
+   * 规则：
+   *   · 消息只发给"正在显示这个会话"的视图；
+   *   · 但**如果这个会话不在任何视图上显示**（用户切走了），仍然广播一份
+   *     "归属标记"版本，让所有视图更新自己的后台状态（比如列表里的运行中
+   *     标记、未读提示），而不是把正文塞进别人的聊天区。
+   *   · 视图自己按 sessionId 决定丢弃还是渲染。前端不区分 sessionId 的旧消息
+   *     （没有 sid 字段）照原样广播，保证向后兼容。
+   */
+  _postToSession(sid, msg, queueIfHidden) {
+    const key = String(sid || '');
+    const payload = (msg && typeof msg === 'object')
+      ? Object.assign({}, msg, { sid: key })
+      : msg;
+    if (!this._views.length) {
+      if (queueIfHidden) { this._pending.push(payload); }
+      return;
+    }
+    const active = String(this._activeId || '');
+    /* 控制类消息必须送达所有视图：done 不发下去，前端排队的那条会永远等着；
+     * error / busy 不发，界面会一直显示"在跑"。它们不带正文，不会串内容。 */
+    const CONTROL = { done: 1, error: 1, busy: 1, queueRejected: 1, sessions: 1 };
+    const isControl = Boolean(payload && CONTROL[payload.type]);
+    this._views.forEach(function (entry) {
+      const shown = entry.sessionId ? String(entry.sessionId) : active;
+      /* v1.18.0：判据从"视图现在显示哪个会话"改成"这个视图是不是这个会话的
+       * 宿主" —— entry.sessionId 在挂载后不再变化，它就是该会话的归属。
+       * 用户切走再切回，仍然还是这个视图在显示它。 */
+      if (shown === key || isControl) {
+        entry.webview.postMessage(payload);
+      } else {
+        entry.webview.postMessage({ type: 'bgActivity', sid: key, kind: payload && payload.type });
+      }
+    });
+  }
+
+  /* 一轮的事件出口：有发起视图就定向投递，没有就广播。
+   * 抽出来是为了让 _handleSend 里几十处调用保持可读，
+   * 也避免"漏改一处就串会话"这类错误。 */
+  _emitTurn(sid, broadcast, msg, queueIfHidden) {
+    if (broadcast) {
+      this._post(Object.assign({}, msg, { sid: String(sid || '') }), Boolean(queueIfHidden));
+      return;
+    }
+    this._postToSession(sid, msg, queueIfHidden);
+  }
+
+  /* 只在"某个会话是前台会话"时才改忙碌态。
+   * 后台会话结束不能把前台正在跑那一轮的 Stop 按钮按掉。 */
+  _setBusyFor(sid, value) {
+    if (String(sid || '') !== String(this._activeId || '')) { return; }
+    this._setBusy(value);
+  }
+
+  /* 切会话后把"这一轮在不在跑"告诉面板：切回一个后台仍在跑的会话，
+   * 界面要立刻显示 Stop 和计时器，而不是空等。
+   *
+   * 注意不要动 entry.sessionId —— 它是"这个视图锚定哪个会话"的归属标记，
+   * 一旦跟着 _activeId 改，_postToSession 就再也分不清后台事件该投给谁，
+   * 后台会话的正文会串到前台来。视图切换由前端自己处理（它收到 sessions
+   * 消息后自己重绘），宿主只需要把忙碌态推过去。 */
+  _syncBusyToViews() {
+    const self = this;
+    const sid = String(this._activeId || '');
+    this._post({ type: 'busy', value: this._busy, sid: sid }, false);
   }
 
   _onMessage(msg, entry) {
     if (!msg || !msg.type) { return; }
     switch (msg.type) {
       case 'ready':
+        /* v1.18.0：记下这个视图锚定哪个会话（只在首次 ready 时定，之后不变）。
+         * _postToSession 靠它判断"这条事件该投给哪个视图" ——
+         * 没有它，后台会话的正文会串到前台会话的聊天区。
+         * 不做成"跟着 _activeId 走"：视图切会话是前端自己重绘的，
+         * 宿主这里的归属必须稳定，否则后台事件找不到收件人。 */
+        if (!entry.sessionId) {
+          entry.sessionId = String(msg.sessionId || this._activeId || '');
+        }
         /* 挂载时那份 replay 常常赶在脚本注册监听之前发出，就此丢掉——表现出来
          * 就是「关掉 VS Code 再打开，看不到刚才的对话」。webview 主动报 ready
          * 说明监听器已就位，这时定向补一次才可靠。正在跑的那一轮也可以重放：
          * 这是全新视图，随后会补发本轮已生成正文，不会清掉旧视图的内容。 */
         this._replay(entry);
         /* 最小化编辑器标签后，Agent 仍在跑。新视图先拿到落库历史，再补上
-         * 本轮已生成的片段；后续 delta 会照常接着到达。 */
-        if (this._busy && this._liveReplyText) {
-          this._postTo(entry, { type: 'start' });
-          this._postTo(entry, { type: 'delta', text: this._liveReplyText });
+         * 本轮已生成的片段；后续 delta 会照常接着到达。
+         * v1.18.0：只补"这个视图正在显示的那个会话"的正文。 */
+        if (this.isSessionBusy(entry.sessionId) && this._run(entry.sessionId).liveText) {
+          this._postTo(entry, { type: 'start', sid: entry.sessionId });
+          this._postTo(entry, { type: 'delta', text: this._run(entry.sessionId).liveText, sid: entry.sessionId });
         }
         this.postState();
         /* 定时任务清单和 replay 同理：挂载时那次可能在脚本监听就位前发出而丢失，
@@ -902,6 +1023,10 @@ class ChatViewProvider {
         return this._sendMentionFiles(entry, !!msg.force);
       case 'dropFiles':
         return this._resolveDrops(Array.isArray(msg.files) ? msg.files : [], entry);
+      /* v1.18.0：面板收到"后台会话有动静"后要求刷新会话列表，
+       * 主要为了更新"运行中"标记（那个会话跑完了，点该灭了）。 */
+      case 'sessionListRefresh':
+        return this._publishSessions();
       case 'pasteImage':
         return this._acceptPastedImage(msg, entry);
       case 'removeAttachment':
@@ -1089,7 +1214,24 @@ class ChatViewProvider {
 
   async _handleSend(text, entry, meta) {
     if (!text.trim()) { return; }
-    if (this._busy) {
+    /* v1.18.0：把本轮属于哪个会话钉死在这里。
+     *
+     * 优先用发起视图锚定的会话（entry.sessionId）—— 用户从哪个面板发的，
+     * 回答就回哪个面板，哪怕他中途切走了。只有定时任务/队列（entry 为 null）
+     * 才回落到 _activeId。
+     *
+     * 以前全程读 this._activeId / this._history —— 单会话时没问题，一旦允许
+     * 并行就出事：A 会话跑到一半，用户切到 B，this._activeId 变成 B，
+     * 于是 A 这一轮的回答被写进 B 的历史。 */
+    const sid = String((entry && entry.sessionId) || this._activeId || '');
+    const session = this._findSession(sid) || this._findSession(this._activeId);
+    /* 用会话自己的 history 数组，不用 this._history —— 后者已经指向别的会话了。 */
+    const turnHistory = session ? session.history : this._history;
+    /* 没有发起视图（定时任务 / 队列 / 后台补跑）：这一轮的回答无处可回，
+     * 只能广播给所有视图。用户可能正在看别的会话，但至少能在当前面板
+     * 看到"这一轮跑出了什么"，而不是完全静默。 */
+    const broadcast = !entry;
+    if (this.isSessionBusy(sid)) {
       // Another webview (e.g. the side-by-side panel) may have sent while the
       // shared session is busy. Don't drop the message; hand it back so its
       // own editable queue keeps it.
@@ -1100,13 +1242,23 @@ class ChatViewProvider {
      * `_busy = true` 放在两个 await 之后，连点两下发送（或面板 + 边栏同时发）
      * 两边都能通过 busy 检查，最后两轮 runAgent 并行跑、共用同一个 _cts——
      * Stop 只停掉后一轮，前一轮继续写历史，会话就乱了。 */
-    this._setBusy(true);
-    this._cts = new vscode.CancellationTokenSource();
+    const run = this._run(sid);
+    run.cts = new vscode.CancellationTokenSource();
+    run.startedAt = Date.now();
+    const token = run.cts.token;
+    /* 给「当前会话」的读法一个一致视图：切走之后 this._busy 是别的会话，
+     * 但本轮所有判断必须看自己。 */
     const releaseSlot = () => {
-      if (this._cts) { this._cts.dispose(); }
-      this._cts = null;
-      this._setBusy(false);
+      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } }
+      run.cts = null;
+      /* 整个运行态一起清掉：liveText 留着会让下次开这个会话时闪出一段
+       * 上一轮的残留正文。 */
+      this._dropRun(sid);
+      this._publishSessions();
     };
+    /* 只有"我还在前台"时才更新面板上的忙碌态；后台会话完成不能把前台
+     * 正在跑的那一轮的 Stop 按钮按掉。 */
+    this._setBusyFor(sid, true);
     let config;
     let apiKey;
     try {
@@ -1114,16 +1266,16 @@ class ChatViewProvider {
       apiKey = await runtime.getApiKey();
     } catch (err) {
       releaseSlot();
-      this._post({ type: 'error', text: '读取 API Key 失败：' +
+      this._emitTurn(sid, broadcast, { type: 'error', text: '读取 API Key 失败：' +
         (err && err.message ? err.message : String(err)) }, false);
-      this._post({ type: 'done' }, false);
+      this._emitTurn(sid, broadcast, { type: 'done' }, false);
       return;
     }
     if (!apiKey && !config.localEndpoint) {
       releaseSlot();
-      this._post({ type: 'error', text: 'This endpoint needs an API key. Click "Set key" first.' }, false);
+      this._emitTurn(sid, broadcast, { type: 'error', text: 'This endpoint needs an API key. Click "Set key" first.' }, false);
       /* 也要给一个 done：否则面板会一直以为有任务在飞，排队的下一条永远不发。 */
-      this._post({ type: 'done' }, false);
+      this._emitTurn(sid, broadcast, { type: 'done' }, false);
       return;
     }
 
@@ -1134,18 +1286,20 @@ class ChatViewProvider {
      * 执行（见 agent.js 的 unattended）。可以用 scheduledUnattended 关掉。 */
     const unattended = Boolean(scheduledAt) && config.scheduledUnattended !== false;
     if (scheduledAt) {
-      this._post({ type: 'userMessage', text: text, scheduledAt: scheduledAt }, false);
+      /* 定时任务没有发起视图：这条气泡要让用户无论在看哪个会话都能看到
+       * "有个定时任务开跑了"，所以用 _post 广播，不用 _postToSession。 */
+      this._post({ type: 'userMessage', text: text, scheduledAt: scheduledAt, sid: sid }, false);
       this._post({ type: 'notice', text: '[定时] ' + schedulerLib.fmtClock(scheduledAt) +
-        ' 的定时任务开始执行' + (unattended ? '（无人值守：需要确认的写入/命令按推荐自动执行）' : '') }, false);
+        ' 的定时任务开始执行' + (unattended ? '（无人值守：需要确认的写入/命令按推荐自动执行）' : ''), sid: sid }, false);
     }
 
     const userTurn = { role: 'user', content: text };
     if (scheduledAt) { userTurn.scheduled = scheduledAt; }
-    this._history.push(userTurn);
-    this._touchSessionTitle(text);
+    turnHistory.push(userTurn);
+    this._touchSessionTitle(text, sid);
     /* 用户这一条已经进历史了，记忆条立刻反映（不必等整轮结束）。 */
-    this._liveExtra = 0;
-    this._liveReply = 0;
+    run.liveExtra = 0;
+    run.liveReply = 0;
     this.postMemory();
     /* 引入的文件已经在历史里，标签到此为止（「回答结束后还留在输入框」）。 */
     this._consumeAttachments();
@@ -1158,15 +1312,15 @@ class ChatViewProvider {
         const report = await compact.compactIfNeeded({
           config: config,
           apiKey: apiKey,
-          history: this._history,
-          token: this._cts.token
+          history: turnHistory,
+          token: token
         });
         if (report && report.ok) {
           this._saveSessions();
           /* 压缩把旧消息换成了摘要，占用会掉下来——让记忆条当场回落，
            * 用户能看见「空间被腾出来了」，而不是等下一轮才变。 */
           this.postMemory();
-          this._post({ type: 'notice', text: '历史较长，已自动压缩：' + report.dropped +
+          this._emitTurn(sid, broadcast, { type: 'notice', text: '历史较长，已自动压缩：' + report.dropped +
             ' 条旧消息 → 摘要 ' + report.summaryChars + ' 字（保留最近 ' + report.kept + ' 条）' }, false);
         } else if (report && report.error) {
           runtime.log('compaction skipped: ' + report.error);
@@ -1179,20 +1333,20 @@ class ChatViewProvider {
       const reply = await runAgent({
         config: config,
         apiKey: apiKey || '',
-        history: this._history,
-        token: this._cts.token,
+        history: turnHistory,
+        token: token,
         unattended: unattended,
         rules: { memoryRules: runtime.getMemoryRules(), lessons: runtime.getLessons() },
         autoLearn: config.autoLearn,
         /* 跨轮复用同一份失败追踪表，让「上一轮报错、这一轮才修好」也能
          * 沉淀成经验（只认同一工具的成功，换话题不会误记）。 */
-        pendingFixes: this._pendingFixesFor(this._activeId),
+        pendingFixes: this._pendingFixesFor(sid),
         /* 工具报错后被修好 → 沉淀成一条长期经验。渲染在这里做：宿主持久化成功后
          * 才往聊天区发提示，用户能看到「记住了什么」，而不是悄悄改提示词。 */
         onLesson: async (lesson) => {
           const saved = await runtime.addLesson(lesson);
           if (!saved || !saved.ok) { return; }
-          this._post({
+          this._emitTurn(sid, broadcast, {
             type: 'lesson',
             text: saved.text,
             id: lesson && lesson.id,
@@ -1201,19 +1355,19 @@ class ChatViewProvider {
           }, false);
         },
         onEvent: (evt) => {
-          this._trackMemory(evt);
-          this._post(evt, false);
+          this._trackMemory(evt, sid);
+          this._emitTurn(sid, broadcast, evt, false);
         },
         snapshots: snap
       });
-      this._history.push({ role: 'assistant', content: reply });
+      turnHistory.push({ role: 'assistant', content: reply });
       this._lastAnswer = reply;
       /* 本轮有真实写入 → 生成可撤回条目发给面板。 */
       if (snap.length) {
         const entry = { id: 'snap-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36), at: Date.now(), files: snap.slice() };
         this._snapshots.unshift(entry);
         while (this._snapshots.length > 5) { this._snapshots.pop(); }
-        this._post({ type: 'snapshot', id: entry.id, files: snapLib.describeFiles(entry.files) }, false);
+        this._emitTurn(sid, broadcast, { type: 'snapshot', id: entry.id, files: snapLib.describeFiles(entry.files) }, false);
       }
     } catch (err) {
       const text = err && err.message ? err.message : String(err);
@@ -1222,20 +1376,25 @@ class ChatViewProvider {
        * 认证、地址、用户 Stop 之类继续发只会同样失败，仍然暂停。 */
       const kind = failure.classify(text);
       runtime.log('runAgent failed (' + kind + '): ' + text);
-      this._post({ type: 'error', text: text, kind: kind, queueSafe: failure.queueSafe(kind) }, false);
+      this._emitTurn(sid, broadcast, { type: 'error', text: text, kind: kind, queueSafe: failure.queueSafe(kind) }, false);
     } finally {
-      if (this._cts) { this._cts.dispose(); }
-      this._cts = null;
-      this._setBusy(false);
+      /* v1.18.0：清的是【本轮】的运行态，不是"当前会话"的 —— 用户可能已经
+       * 切到别的会话，而那边说不定正在跑另一轮。 */
+      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } }
+      run.cts = null;
       /* 本轮结束：临时占用要么已经落进 history（assistant 回复），要么被丢弃
        * （失败的中途工具结果），继续挂在进度条上就是虚高。 */
       if (this._memoryTimer) { clearTimeout(this._memoryTimer); this._memoryTimer = null; }
-      this._liveExtra = 0;
-      this._liveReply = 0;
-      this._liveReplyText = '';
+      run.liveExtra = 0;
+      run.liveReply = 0;
+      run.liveText = '';
       // The webview starts the next queued item on 'done', so clear the host
       // guard first to avoid a fast round-trip being rejected as "busy".
-      this._post({ type: 'done' }, false);
+      this._emitTurn(sid, broadcast, { type: 'done' }, false);
+      /* 前台正在看这个会话，才需要把 Stop 按钮和计时器收掉；后台会话结束时
+       * 只更新列表上的"运行中"标记，不能动前台的忙碌态。 */
+      if (sid === this._activeId) { this._setBusy(false); }
+      this._dropRun(sid);
       // 这一轮可能追加了 assistant/tool 消息：落盘并刷新会话列表里的条数。
       this._publishSessions();
       this._saveSessions();
@@ -1383,7 +1542,98 @@ class ChatViewProvider {
   dispose() {
     if (this._indexWarmTimer) { clearTimeout(this._indexWarmTimer); this._indexWarmTimer = null; }
     if (this._autoDrainTimer) { clearTimeout(this._autoDrainTimer); this._autoDrainTimer = null; }
-    if (this._cts) { this._cts.cancel(); this._cts.dispose(); }
+    /* v1.18.0：可能有多个会话同时在跑，退出时全都取消 —— 只取消当前会话
+     * 会让后台那几轮变成孤儿，扩展都卸载了还在发请求。 */
+    this._runningIds.forEach((id) => {
+      const r = this._runs[id];
+      if (r && r.cts) {
+        try { r.cts.cancel(); r.cts.dispose(); } catch (e) { /* 已释放 */ }
+      }
+    });
+    this._runs = Object.create(null);
+  }
+
+  /* ---- v1.18.0：按会话隔离的运行态 ----
+   *
+   * 做法：把原来的单例字段改成访问器，读写都落到 this._runs[当前会话]。
+   * 这样几百处读 this._busy / this._cts 的代码一行不用改，语义却从
+   * "整个扩展在跑" 变成 "当前这个会话在跑" —— 正是并行的前提。
+   *
+   * 为什么不用普通字段再加同步函数：同步函数总有被忘记调用的时候
+   * （尤其切会话、新建、删除这几个入口），漏一次就会串会话。
+   * 访问器没有"忘记同步"的可能。
+   */
+
+  _run(id) {
+    /* 兜底 '__none__'：构造早期 _activeId 可能还没赋值，get 访问器会在这时
+     * 被触发（比如别的地方读 this._busy）。给个固定键，避免创建出
+     * key 为 "undefined" 的幽灵条目。 */
+    const key = String(id || this._activeId || '__none__');
+    if (!this._runs[key]) {
+      this._runs[key] = {
+        cts: null,
+        liveText: '',
+        liveReply: 0,
+        liveExtra: 0,
+        startedAt: 0
+      };
+    }
+    return this._runs[key];
+  }
+
+  /* 把某会话的运行态整个清掉（一轮跑完后调用）。 */
+  _dropRun(id) {
+    delete this._runs[String(id || '')];
+  }
+
+  get _busy() { return Boolean(this._run().cts); }
+  /* setter 保留：测试要模拟"这个会话正在跑"，直接写 _busy 比构造一个真令牌
+   * 方便。生产代码不该用它 —— 正常路径是 _handleSend 建令牌 / releaseSlot 释放。 */
+  set _busy(value) {
+    if (value) {
+      if (!this._run().cts) { this._run().cts = new vscode.CancellationTokenSource(); }
+    } else {
+      const run = this._run();
+      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } run.cts = null; }
+    }
+  }
+
+  get _cts() { return this._run().cts; }
+  set _cts(value) { this._run().cts = value; }
+
+  get _liveReplyText() { return this._run().liveText; }
+  set _liveReplyText(value) { this._run().liveText = String(value || ''); }
+
+  get _liveReply() { return this._run().liveReply; }
+  set _liveReply(value) { this._run().liveReply = Number(value) || 0; }
+
+  get _liveExtra() { return this._run().liveExtra; }
+  set _liveExtra(value) { this._run().liveExtra = Number(value) || 0; }
+
+  /* 哪些会话正在跑：给会话列表打"运行中"标记，也用于退出时统一取消。 */
+  get _runningIds() {
+    return Object.keys(this._runs).filter((id) => this._runs[id] && this._runs[id].cts);
+  }
+
+  isSessionBusy(id) {
+    const r = this._runs[String(id || '')];
+    return Boolean(r && r.cts);
+  }
+
+  /* 给前端会话列表用：把"哪些会话在跑"带出去。 */
+  _sessionItems() {
+    const active = this._activeId;
+    const self = this;
+    return this._sessions.map(function (s) {
+      return {
+        id: s.id,
+        title: s.title,
+        count: s.history.length,
+        updatedAt: s.updatedAt,
+        active: s.id === active,
+        running: self.isSessionBusy(s.id)
+      };
+    });
   }
 }
 

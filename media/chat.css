@@ -1463,3 +1463,16 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
   button, textarea { transition: none; }
   .membar-fill { transition: none; }
 }
+
+/* v1.18.0：会话列表里的"运行中"标记。
+ * 用一个小圆点而不是文字：列表很窄，加字会把标题挤没。 */
+.s-running {
+  color: var(--c-accent);
+  margin-right: 4px;
+  font-size: 8px;
+  animation: s-running-pulse 1.6s ease-in-out infinite;
+}
+@keyframes s-running-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

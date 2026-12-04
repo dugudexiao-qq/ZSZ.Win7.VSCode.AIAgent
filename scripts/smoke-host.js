@@ -695,6 +695,42 @@ async function main() {
   assert.strictEqual(globalStore['win7Agent.sessions'], undefined,
     'the old all-in-one key must no longer be written (that was the 3.2 MB block rewrite)');
 
+  /* v1.18.0：多会话并行。
+   * 三个必须成立的性质，缺一条就会串会话或丢任务：
+   *  ① 会话 A 在跑时切到 B 不被拒；
+   *  ② A 的运行态不会因为切走而消失（它还在跑）；
+   *  ③ A 的回答写进 A 的历史，不会落到 B 上。 */
+  {
+    const sidA = registeredProvider._activeId;
+    const histA = registeredProvider._findSession(sidA).history;
+    const lenABefore = histA.length;
+    /* 手工把一个"运行中"标记放到 A 上，模拟它正在跑一轮。 */
+    registeredProvider._runs[sidA] = registeredProvider._runs[sidA] || {};
+    registeredProvider._runs[sidA].cts = { cancel: function () {}, dispose: function () {}, token: { isCancellationRequested: false } };
+
+    /* 切到另一个会话：以前这里会回一句"正在回复，等这一轮结束"。 */
+    const otherId = registeredProvider._sessions.filter(function (s) { return s.id !== sidA; })[0].id;
+    registeredProvider.switchSession(otherId);
+    assert.strictEqual(registeredProvider._activeId, otherId,
+      'switching while a session is busy must be allowed (v1.18.0)');
+    assert.ok(registeredProvider.isSessionBusy(sidA),
+      'the original session must STILL be running after we switched away');
+    assert.ok(!registeredProvider.isSessionBusy(otherId),
+      'the newly active session must not inherit the busy flag');
+
+    /* 列表要能告诉前端哪些会话在跑。 */
+    const items = registeredProvider._sessionItems();
+    const itemA = items.filter(function (s) { return s.id === sidA; })[0];
+    assert.ok(itemA && itemA.running === true, 'the session list must flag the running session');
+
+    /* A 的历史在这期间不能被别人动。 */
+    assert.strictEqual(histA.length, lenABefore, 'switching must not append to the other session history');
+
+    /* 清理：把手工令牌收掉，免得影响后续用例。 */
+    registeredProvider._runs[sidA].cts = null;
+    registeredProvider.switchSession(sidA);
+  }
+
   /* 删除：删掉非当前会话只减一条；删掉当前会话要切到剩下的第一个 */
   const before = switched;
   events.length = 0;

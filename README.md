@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.17.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.18.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.18.0**：**多会话并行：一个任务跑着，可以切走干别的**。
+  - 以前 `_busy` / `_cts` / `_liveReplyText` 都是**单例字段**，含义是"整个扩展只有一轮在跑"。切会话要等、新开对话要等，都是这个前提的产物。
+  - 现在运行态按会话隔离：`_runs[sessionId] = { cts, liveText, ... }`。`_busy` 等改成**访问器**，几百处读取它们的代码一行没改，语义自动从"扩展在跑"变成"当前会话在跑"。
+  - **事件按会话投递**（这是并行的关键）：`_postToSession` 只把正文发给显示该会话的视图，其他视图只收到一条 `bgActivity` 摘要。否则 A 会话的回复会流进 B 的聊天区。
+  - `done` / `error` / `busy` 这类**控制消息仍然广播**——不发下去，前端排队的那条会永远等着。
+  - 会话列表显示**运行中小圆点**；切回后台仍在跑的会话会补上已生成的正文，不用对着空白等。
+  - 顺带修掉三个隐患：① `_handleSend` 里 `this._activeId` 会被中途切换改掉，导致回答写进别的会话——现在用发起视图锚定的 sessionId 钉死；② 会话数超上限时会踢掉**正在跑**的会话（回答会写进一个已不在列表里的会话），现在跳过运行中的；③ 退出时只取消当前会话的令牌，后台那几轮成了孤儿——现在全部取消。
 - **v1.17.0**：**图片识别（PNG / JPG / GIF / WebP / BMP）**。
   - 三种入口：命令面板「导入图片到聊天」、**直接 Ctrl+V 粘贴截图**、拖拽图片文件。
   - 图片以 base64 随请求发往支持 vision 的模型；**历史 message.content 始终是字符串**——图片单独放在 `message.images` 上，只在发请求那一刻展开成多模态 content。
