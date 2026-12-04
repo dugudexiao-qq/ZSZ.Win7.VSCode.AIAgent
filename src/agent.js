@@ -1094,6 +1094,10 @@ async function runAgent(params) {
     basePrompt: config.systemPrompt,
     defaultRules: config.defaultRules,
     memoryRules: userRules.memoryRules,
+    /* v1.18.1：工作区级规则（换工作区自动失效）与项目级规则。
+     * 两者都来自 runtime 的键=工作区指纹存储，所以这里只负责透传。 */
+    workspaceRules: userRules.workspaceRules,
+    projectRules: userRules.projectRules,
     /* v1.16.1：经验按场景召回，不再全量注入。学得多了也不会把提示词撑爆，
      * 也不会让一堆无关短句占掉小模型的注意力。手写经验（未归类）始终保留。 */
     lessons: lessons.recallLessons(userRules.lessons, { text: skillText }).list,

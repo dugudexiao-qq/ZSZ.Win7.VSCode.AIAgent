@@ -1236,6 +1236,98 @@ function activate(context) {
     })
   );
 
+  /* v1.18.1：工作区规则（换工作区自动失效）。
+   * 单独一个命令而不是塞进 manageRules：两类规则的生命周期完全不同，
+   * 混在一个列表里用户分不清"这条换项目还在不在"。 */
+  context.subscriptions.push(
+    vscode.commands.registerCommand('win7Agent.manageWorkspaceRules', async function () {
+      const folder = (vscode.workspace.workspaceFolders || [])[0];
+      if (!folder) {
+        vscode.window.showWarningMessage(APP + ': 请先打开一个文件夹/工作区，工作区规则只对具体目录生效。');
+        return;
+      }
+      const wsName = folder.name || folder.uri.fsPath;
+      let current = runtime.getWorkspaceRules();
+
+      const ITEM_ADD = '$(add) 添加一条工作区规则…';
+      const ITEM_CLEAR = '$(trash) 清空本工作区的规则';
+
+      for (;;) {
+        const items = [];
+        items.push({ label: '当前工作区：' + wsName, kind: 'header', description: '共 ' + current.length + ' 条' });
+        current.forEach(function (r, i) {
+          items.push({
+            label: '$(circle-filled) ' + r,
+            kind: 'rule',
+            index: i,
+            description: '回车删除'
+          });
+        });
+        items.push({ label: ITEM_ADD, kind: 'add' });
+        if (current.length) { items.push({ label: ITEM_CLEAR, kind: 'clear' }); }
+
+        const pick = await vscode.window.showQuickPick(items, {
+          title: '工作区规则（只在「' + wsName + '」生效，换工作区自动清空）',
+          placeHolder: current.length
+            ? '这些规则会在本工作区每一轮对话里生效；选中可删除'
+            : '还没有工作区规则，选第一项添加'
+        });
+        if (!pick || pick.kind === 'header') { return; }
+
+        if (pick.kind === 'add') {
+          const text = await vscode.window.showInputBox({
+            title: '添加工作区规则',
+            prompt: '只在这个工作区生效；换工作区后不再注入',
+            placeHolder: '例如：本项目的接口必须写 OpenAPI 注释',
+            validateInput: function (v) {
+              const t = String(v || '').trim();
+              if (!t) { return '规则不能为空'; }
+              if (t.length > rules.MAX_RULE_CHARS) {
+                return '最多 ' + rules.MAX_RULE_CHARS + ' 字，当前 ' + t.length + ' 字（超出部分会被截断）';
+              }
+              if (current.some(function (r) { return r.toLowerCase() === t.toLowerCase(); })) {
+                return '这条已经存在';
+              }
+              return '';
+            }
+          });
+          if (!text) { continue; }
+          const next = current.concat([String(text).trim()]);
+          const saved = await runtime.setWorkspaceRules(next);
+          if (!saved.ok) {
+            vscode.window.showErrorMessage(APP + ': ' + (saved.message || '保存失败'));
+            return;
+          }
+          current = runtime.getWorkspaceRules();
+          vscode.window.showInformationMessage(APP + ': 已添加工作区规则（共 ' + current.length + ' 条）。');
+          continue;
+        }
+
+        if (pick.kind === 'rule') {
+          const answer = await vscode.window.showWarningMessage(
+            '删除这条工作区规则？\n「' + current[pick.index] + '」', { modal: true }, '删除');
+          if (answer !== '删除') { continue; }
+          const next = current.slice();
+          next.splice(pick.index, 1);
+          await runtime.setWorkspaceRules(next);
+          current = runtime.getWorkspaceRules();
+          continue;
+        }
+
+        if (pick.kind === 'clear') {
+          const answer = await vscode.window.showWarningMessage(
+            '清空本工作区的全部规则？长期通用要求不受影响。', { modal: true }, '清空');
+          if (answer !== '清空') { continue; }
+          await runtime.setWorkspaceRules([]);
+          current = runtime.getWorkspaceRules();
+          vscode.window.showInformationMessage(APP + ': 本工作区的规则已清空。');
+          continue;
+        }
+        return;
+      }
+    })
+  );
+
   /* ---- auto-lessons: what the agent learned from its own failures ----
    * Separate from manageRules on purpose: these notes are machine-written, so
    * they must be inspectable and deletable one by one without touching the
