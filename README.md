@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.18.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.18.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -43,13 +43,13 @@
 
 ## 安装
 
-**方式一（推荐）：从 GitHub Releases 下载安装包**
+**方式一（推荐）：从 Releases 下载安装包**
 
-每个版本都有对应的 Release（发行版），附件即离线安装包：
+每个版本都有对应的 Release（发行版），附件即离线安装包。**装最新的即可**：
 
-1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases)，下载 **v1.15.5** 的附件 `zsz-win7-vscode-aiagent-1.15.5.vsix`（约 200 KB）
-   （直链：[Releases/download/v1.15.5](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/download/v1.15.5/zsz-win7-vscode-aiagent-1.15.5.vsix)）
-2. 安装：`code --install-extension zsz-win7-vscode-aiagent-1.15.5.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
+1. 打开 [Releases 页](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/latest)，下载最上面那个版本的 `.vsix` 附件（约 300 KB）
+   （直链：[releases/latest](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/releases/latest)）
+2. 安装：`code --install-extension zsz-win7-vscode-aiagent-*.vsix`（或在 VS Code 中 `Extensions: Install from VSIX`）
 3. 重载窗口：`Developer: Reload Window`
 
 > 国内访问 GitHub 不稳定时，可用 [GitCode 镜像](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)：[发行版页](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent/releases) 与 GitHub 逐版对应（每个版本都带 `.vsix` 附件），也可以在文件页的 `dist/` 里下最新一版。
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.18.2**：**README 不再把版本号写死在正文里**。
+  - 问题：安装步骤一直写着 v1.15.5，徽章已经 1.18.1 —— 用户照着 README 装，实际装到 17 个版本前的老包。
+  - 安装章节改成指向 `releases/latest`，不再绑定任何具体 tag；安装命令用通配符 `zsz-win7-vscode-aiagent-*.vsix`。
+  - 徽章版本号改由**发版脚本自动写入**（`publish-release.js` 收尾时校正），发版即同步，不会再过期。
+  - audit 新增断言：正文里出现 `.vsix` 带版本号、`releases/download/vX.Y.Z`、或「下载 **vX.Y.Z**」这类"按版本操作"的写法就判失败（徽章、变更记录、"vX.Y.Z 起"的沿革说明放行）。
 - **v1.18.1**：**规则三层化 + 硬约束措辞 + 工作区规则层**。
   - 用户反馈"长期要求没被很好执行"。查下来不是没送到模型（端到端验证过），而是**规则太弱、还可能悄悄丢**。
   - **规则段改成硬约束块**：从 `## 长期通用要求（…优先于你的默认习惯）` 改成带分隔线的独立区块，明写「**违反其中任何一条，这次回答就算失败**」。工具说明有 900+ 字、工作方式 600+ 字，一条 30 字的规则原来信息占比不到 3%，现在被框出来了。
