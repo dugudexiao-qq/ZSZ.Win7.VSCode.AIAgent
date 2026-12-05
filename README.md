@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.18.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.18.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.18.3**：**记忆类提示默认折叠**。
+  - 问题：经验记忆的提示整段平铺（"已存入经验记忆：工具 X 必须带 args.path：空参数会被直接拒绝，重发时一次写全…"），一晚上攒十几条就把聊天区挤满，而用户平时并不需要在流水里读全文。
+  - 改成可折叠行：默认只显示「已存入经验记忆（共 N 条）」+ 一个三角，点一下才展开全文。占的高度从 3~4 行降到 1 行。
+  - 折叠不等于隐藏：全文仍在 DOM 里，展开即可看到 —— 测试同时验证"默认收起"和"点击展开"。
 - **v1.18.2**：**README 不再把版本号写死在正文里**。
   - 问题：安装步骤一直写着 v1.15.5，徽章已经 1.18.1 —— 用户照着 README 装，实际装到 17 个版本前的老包。
   - 安装章节改成指向 `releases/latest`，不再绑定任何具体 tag；安装命令用通配符 `zsz-win7-vscode-aiagent-*.vsix`。

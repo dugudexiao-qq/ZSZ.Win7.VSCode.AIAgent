@@ -379,21 +379,43 @@ check('clear conversation also clears the attachment bar', function () {
 
 check('a learned lesson is reported in the transcript, not silently stored', function () {
   hostMessage({ type: 'lesson', text: '单次写入上限 20000 字符：先拆小文件。', count: 3 });
-  const msgs = els.messages.children.filter(function (c) { return c.className === 'msg lesson'; });
+  /* v1.18.3：经验行默认折叠，className 变成 "msg lesson fold"。 */
+  const msgs = els.messages.children.filter(function (c) {
+    return /\bmsg\b/.test(c.className) && /\blesson\b/.test(c.className);
+  });
   assert.strictEqual(msgs.length, 1, 'the user must see what got memorized');
   assert.ok(/已存入经验记忆/.test(msgs[0].textContent));
   assert.ok(/共 3 条/.test(msgs[0].textContent), 'the count tells them where to manage it');
+  /* v1.18.3：必须默认折叠 —— 一晚上十几条经验平铺会把聊天区淹掉。
+   * 折叠不等于隐藏：正文还在 DOM 里，点开就能看到全部。 */
+  assert.ok(/\bfold\b/.test(msgs[0].className), 'a lesson row must be collapsible');
+  /* 用 children 找元素：测试的 DOM 桩只实现了 children/appendChild，
+   * querySelector 一律返回 null。 */
+  const kids = msgs[0].children || [];
+  const head = kids.filter(function (c) { return /fold-head/.test(c.className); })[0];
+  const body = kids.filter(function (c) { return /fold-body/.test(c.className); })[0];
+  assert.ok(head && body, 'a lesson row must have a fold head and body');
+  assert.strictEqual(body.hidden, true, 'it must start collapsed');
+  assert.ok(/单次写入上限 20000 字符/.test(body.textContent), 'the full text must be preserved');
+  /* 点一下要能展开。 */
+  /* 桩没有 dispatchEvent，直接调注册过的 click 处理函数。 */
+  (head._handlers.click || []).forEach(function (fn) { fn({ type: 'click' }); });
+  assert.strictEqual(body.hidden, false, 'clicking must expand it');
   /* v1.11.1：菜单按钮计数必须实时刷新，不能等整轮结束的 state 才变。 */
   assert.ok(/经验记忆 \(3\)/.test(els.lessons.textContent),
     'the menu button must reflect the new lesson count immediately');
 });
 
 check('a repeated lesson refreshes the count without a second transcript line', function () {
-  const before = els.messages.children.filter(function (c) { return c.className === 'msg lesson'; }).length;
+  const before = els.messages.children.filter(function (c) {
+    return /\bmsg\b/.test(c.className) && /\blesson\b/.test(c.className);
+  }).length;
   /* 同一类错误又踩了一次：宿主回传 repeated=true，只累加命中次数，
    * 聊天区不该再出现一条「已存入经验记忆」。 */
   hostMessage({ type: 'lesson', text: '同一类错误又踩了一次。', count: 4, repeated: true });
-  const after = els.messages.children.filter(function (c) { return c.className === 'msg lesson'; }).length;
+  const after = els.messages.children.filter(function (c) {
+    return /\bmsg\b/.test(c.className) && /\blesson\b/.test(c.className);
+  }).length;
   assert.strictEqual(after, before, 'a reinforced lesson must not be announced again');
   assert.ok(/经验记忆 \(4\)/.test(els.lessons.textContent),
     'the count still has to move when an existing lesson is hit again');

@@ -254,6 +254,54 @@
     return el;
   }
 
+  /* v1.18.3：可折叠的提示行。
+   *
+   * 背景：经验记忆那条提示原来是整段平铺（"已存入经验记忆：工具 X 必须带
+   * args.path：空参数会被直接拒绝，重发时一次写全…"），一晚上攒十几条就
+   * 把聊天区挤得没法看 —— 而用户根本不需要在流水里读全文，只需要知道
+   * "又学到了一条"。全文属于"想核对时才看"的内容。
+   *
+   * 所以默认只留一行摘要，点标题展开全文。折叠后占的高度从 3~4 行降到 1 行。 */
+  function addFoldRow(kind, summary, detail) {
+    var el = document.createElement('div');
+    el.className = 'msg ' + kind + ' fold';
+
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'fold-head';
+    head.title = '点击展开/收起';
+
+    var caret = document.createElement('span');
+    caret.className = 'fold-caret';
+    caret.textContent = '▸';
+
+    var label = document.createElement('span');
+    label.className = 'fold-label';
+    label.textContent = summary;
+
+    head.appendChild(caret);
+    head.appendChild(label);
+
+    var body = document.createElement('div');
+    body.className = 'fold-body';
+    body.textContent = detail;
+    body.hidden = true;
+
+    head.addEventListener('click', function () {
+      var open = body.hidden;
+      body.hidden = !open;
+      caret.textContent = open ? '▾' : '▸';
+      el.classList.toggle('open', open);
+      if (open) { scrollDown(); }
+    });
+
+    el.appendChild(head);
+    el.appendChild(body);
+    messagesEl.appendChild(el);
+    scrollDown();
+    return el;
+  }
+
   /* 定时任务的角标只写文字。以前前面挂一个闹钟 emoji（U+23F0）：Win7 的
    * Segoe UI Symbol 里它是黑白轮廓，字体被精简过的机器上还会变成豆腐块。
    * 「定时」两个字本身就说明了一切，不必赌字体。 */
@@ -2374,8 +2422,11 @@
          * 聊天区重复播报「已存入经验记忆」——那条提示是给「新学到的」看的，
          * 重复出现会被当成又写了一条。 */
         if (msg.repeated) { break; }
-        addMessage('lesson', '已存入经验记忆：' + (msg.text || '') +
-          (msg.count ? '（共 ' + msg.count + ' 条，可在菜单「经验记忆」里查看或删除）' : ''));
+        /* v1.18.3：改成折叠行。摘要只说"学了什么类别"，全文收在展开里 ——
+         * 一晚上十几条时，平铺会把整个聊天区淹掉，而用户平时并不需要读全文。 */
+        addFoldRow('lesson',
+          '已存入经验记忆' + (msg.count ? '（共 ' + msg.count + ' 条）' : ''),
+          (msg.text || '') + (msg.count ? '\n\n可在菜单「经验记忆」里查看或删除全部 ' + msg.count + ' 条。' : ''));
         break;
       case 'snapshot':
         addSnapshotRow(msg.id || '', Array.isArray(msg.files) ? msg.files : []);
