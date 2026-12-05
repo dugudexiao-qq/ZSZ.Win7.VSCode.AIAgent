@@ -1215,7 +1215,40 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('rules are three-tiered, loud when full, and never silently dropped (v1.18.1)', function () {
+    await test('README carries no hard-coded version outside the badge (v1.18.2)', function () {
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+
+    /* 只允许 shields.io 徽章里出现具体版本号。别处一旦写死，下次发版就
+     * 一定会过期 —— 上一版就出现过"徽章 1.18.1、安装步骤还写着 1.15.5"，
+     * 用户照着 README 装到 17 个版本前的老包。 */
+    const lines = readme.split('\n');
+    const offenders = [];
+    lines.forEach(function (line, i) {
+      /* 放行：
+       *   · 徽章本身（它由发版脚本自动写，是唯一该有当前版本的地方）；
+       *   · 变更记录条目（历史事实，必须保留版本号）；
+       *   · 正文里"vX.Y.Z 起……"这类沿革说明（说的是过去发生过什么）。
+       * 只拦"照这个版本去下载/安装"的写法 —— 那类一过期就把用户
+       * 引到老包上（上一版就是把安装步骤写死在 1.15.5）。 */
+      if (/badge\/version-/.test(line)) { return; }
+      if (/^\s*-\s*\*\*v\d+\.\d+\.\d+\*\*/.test(line)) { return; }
+      if (/^\s{2,}-/.test(line)) { return; }
+      if (/v\d+\.\d+\.\d+\s*起/.test(line)) { return; }
+      if (/\|\s*—\s*\|/.test(line)) { return; }
+      /* 只在这几种"要按版本操作"的语境里算违规。 */
+      if (/\d+\.\d+\.\d+\.vsix/.test(line)) { offenders.push((i + 1) + ': ' + line.slice(0, 80)); return; }
+      if (/releases\/download\/v\d+\.\d+\.\d+/.test(line)) { offenders.push((i + 1) + ': ' + line.slice(0, 80)); return; }
+      if (/下载\s*\*\*v\d+\.\d+\.\d+\*\*/.test(line)) { offenders.push((i + 1) + ': ' + line.slice(0, 80)); }
+    });
+    assert.deepStrictEqual(offenders, [],
+      'no version number may be baked into README prose — link to releases/latest instead');
+
+    /* 安装章节必须指向 latest，而不是某个固定 tag。 */
+    assert.ok(/releases\/latest/.test(readme),
+      'the install section must point at releases/latest');
+  });
+
+  await test('rules are three-tiered, loud when full, and never silently dropped (v1.18.1)', function () {
     const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
     const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
 

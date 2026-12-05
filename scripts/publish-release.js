@@ -580,6 +580,31 @@ function sortVersions(list) {
     }
   }
 
+  /* v1.18.2：发版时顺手校正 README 徽章里的版本号。
+   *
+   * 为什么放在这里：徽章上的版本号靠人手改，漏一次就是"README 说 1.18.1、
+   * 实际早就 1.19"这种自相矛盾。发版是唯一确定"当前版本是多少"的时刻，
+   * 让它在此时写一次，就再没机会过期。
+   *
+   * 只改 shields.io 的 version 徽章那一处，其余文字不动 ——
+   * README 里其他地方不该出现版本号（安装章节已改成 releases/latest）。 */
+  try {
+    const readmePath = path.join(root, 'README.md');
+    if (fs.existsSync(readmePath)) {
+      const before = fs.readFileSync(readmePath, 'utf8');
+      const after = before.replace(
+        /(badge\/version-)[0-9]+\.[0-9]+\.[0-9]+(-blue)/g,
+        '$1' + manifest.version + '$2'
+      );
+      if (after !== before) {
+        fs.writeFileSync(readmePath, after);
+        console.log(`- README 徽章已校正为 ${manifest.version}（记得随版本一起提交）`);
+      }
+    }
+  } catch (e) {
+    console.log(`- README 徽章校正失败（不影响发版）：${e.message}`);
+  }
+
   console.log(`\n完成：新发布 ${tally.created}，跳过 ${tally.skipped}，失败 ${tally.failed}`);
   if (tally.failed) process.exit(1);
 })().catch((err) => fail(err && err.stack ? err.stack : String(err)));
