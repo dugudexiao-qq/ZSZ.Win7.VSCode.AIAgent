@@ -377,6 +377,77 @@ check('clear conversation also clears the attachment bar', function () {
   assert.strictEqual(attachBar().hidden, true);
 });
 
+/* 共用一份 usage 数据：后面的用例也要用它验证"开着时重绘"。 */
+const ctxMem = {
+    type: 'memory',
+    memory: {
+      used: 140500, committed: 140500, live: 0, limit: 480000,
+      limitTokens: 300000, percent: 29, messages: 12,
+      included: 140500, includedMessages: 12, messageLimit: 40, dropped: 0,
+      forgottenCount: 0, forgotten: [], compressedCount: 0, compressed: [],
+      breakdown: {
+        total: 140500, totalTokens: 87812,
+        categories: [
+          { key: 'tools', label: '工具及子智能体', chars: 54300, tokens: 33938, percent: 38.7 },
+          { key: 'dialogue', label: '对话消息', chars: 46520, tokens: 29075, percent: 33.1 },
+          { key: 'prompt', label: '系统提示词', chars: 1970, tokens: 1231, percent: 1.4 },
+          { key: 'rules', label: '规则与记忆', chars: 4360, tokens: 2725, percent: 3.1 },
+          { key: 'skills', label: '技能', chars: 420, tokens: 263, percent: 0.3 }
+        ]
+      }
+    }
+};
+
+check('the context panel shows who really occupies the window (v1.19.0)', function () {
+  /* 一次真实的 usage：宿主已经把 systemPrompt + messages 拆好送过来。
+   * 面板只负责画，不做任何二次计算 —— 数字对不上就是宿主那边错。 */
+  hostMessage(ctxMem);
+
+  const panel = els.ctxpanel;
+  assert.ok(panel, 'the panel element must exist');
+  /* 先确保是关闭状态（前面的用例可能开过），再看收到新数据会不会自己弹出来。 */
+  panel.hidden = true;
+  hostMessage(ctxMem);
+  assert.strictEqual(panel.hidden, true, 'fresh data must not pop the panel open');
+  (els.membar._handlers.click || []).forEach(function (fn) { fn({ type: 'click' }); });
+  assert.strictEqual(panel.hidden, false, 'clicking the memory bar must open the panel');
+
+  /* 大数字 + 总量：用户先看到"用了多少 / 上限多少"。 */
+  assert.ok(/29%/.test(els.ctxpct.textContent), 'the headline percentage must show');
+  /* 显示的是 token，不是字符 —— 用户关心的是'300K 上限用了多少'。
+   * 87812 token 应显示成 87.8K，上限 300K。 */
+  assert.ok(/87.8K/.test(els.ctxtotal.textContent), 'used tokens must show, got: ' + els.ctxtotal.textContent);
+  assert.ok(/300K/.test(els.ctxtotal.textContent), 'the limit must show too, got: ' + els.ctxtotal.textContent);
+
+  /* 分类清单：每个分类一行，名称 + 百分比。 */
+  const rows = els.ctxlist.children;
+  assert.strictEqual(rows.length, 5, 'every category must get a row');
+  assert.ok(/工具及子智能体/.test(rows[0].textContent), 'the biggest category comes first');
+  assert.ok(/38.7%/.test(rows[0].textContent), 'its percentage must be shown');
+  assert.ok(/技能/.test(rows[4].textContent), 'the smallest category is still listed');
+
+  /* 堆叠条：段数与分类数一致，宽度按占比。 */
+  const segs = els.ctxstack.children;
+  assert.strictEqual(segs.length, 5, 'the stacked bar must have one segment per category');
+  assert.ok(parseFloat(segs[0].style.width) >= 38, 'the biggest segment must be wide, got ' + segs[0].style.width);
+
+  /* 每段颜色不同 —— 否则堆叠条就是一根纯色条，白做了。 */
+  const colors = segs.map(function (x) { return x.style.background; });
+  assert.strictEqual(new Set(colors).size, colors.length, 'each category needs its own colour');
+});
+
+check('a breakdown arriving while the panel is open repaints it in place', function () {
+  /* 面板正开着时又来一轮数据：应该就地重绘，而不是关掉或弹第二次。 */
+  els.ctxpanel.hidden = false;
+  hostMessage(ctxMem);
+  assert.strictEqual(els.ctxpanel.hidden, false, 'an open panel must stay open');
+  assert.ok(/29%/.test(els.ctxpct.textContent), 'and must show the fresh numbers');
+
+  /* 关闭按钮要能关掉。 */
+  (els.ctxclose._handlers.click || []).forEach(function (fn) { fn({ type: 'click' }); });
+  assert.strictEqual(els.ctxpanel.hidden, true, 'the close button must close it');
+});
+
 check('a learned lesson is reported in the transcript, not silently stored', function () {
   hostMessage({ type: 'lesson', text: '单次写入上限 20000 字符：先拆小文件。', count: 3 });
   /* v1.18.3：经验行默认折叠，className 变成 "msg lesson fold"。 */

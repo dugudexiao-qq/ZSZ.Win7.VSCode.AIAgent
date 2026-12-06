@@ -540,6 +540,94 @@ try {
     assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT * FROM users' }).ids, ['sql-review']);
   });
 
+  /* ---- 上下文用量分解（v1.19.0） ---- */
+  check('context breakdown accounts for every character exactly once', function () {
+    const cb = require('../src/contextBreakdown');
+    const rules = require('../src/rules');
+    const sys = rules.compileSystemPrompt({
+      basePrompt: '你是内网编程助手。',
+      memoryRules: ['回答末尾标注出处'],
+      lessons: [{ id: 'x', text: '写入前确认文件存在' }],
+      constraints: { readOnly: true, planMode: 'off', deniedTools: [], allowedReadGlobs: ['**/*'], subtaskMode: true }
+    });
+    const messages = [
+      { role: 'user', content: '帮我改个函数' },
+      { role: 'assistant', content: '改好了' },
+      { role: 'tool', content: 'x'.repeat(500) }
+    ];
+    const r = cb.breakdown({ systemPrompt: sys, messages: messages });
+
+    /* 最重要的性质：分类之和必须等于总量。少算或多算都意味着面板在骗人。 */
+    const sum = r.categories.reduce(function (n, c) { return n + c.chars; }, 0);
+    assert.strictEqual(sum, r.total, 'categories must add up to the total');
+    /* 总量必须等于真正发出去的字符数。 */
+    const expected = sys.length + messages.reduce(function (n, m) { return n + m.content.length; }, 0);
+    assert.strictEqual(r.total, expected, 'the total must match the real request size');
+
+    /* 百分比之和为 100（允许浮点误差）。 */
+    const pctSum = r.categories.reduce(function (n, c) { return n + c.percent; }, 0);
+    assert.ok(Math.abs(pctSum - 100) < 0.001, 'percentages must sum to 100, got ' + pctSum);
+  });
+
+  check('context breakdown puts each kind of content in the right bucket', function () {
+    const cb = require('../src/contextBreakdown');
+    const sys = [
+      '你是助手。',
+      '============================ 用户硬性要求 ============================',
+      '【长期通用要求（对所有项目生效）】',
+      '  1. 回答末尾标注出处',
+      '=====================================================================',
+      '## 工具能力（扩展内置，始终可用）',
+      '- readFile：读文件',
+      '## 工作方式（重要）',
+      '- 先看再改'
+    ].join('\n');
+
+    const r = cb.breakdown({
+      systemPrompt: sys,
+      messages: [
+        { role: 'user', content: '你好' },
+        { role: 'tool', content: '{"ok":true}' }
+      ]
+    });
+    const byKey = {};
+    r.categories.forEach(function (c) { byKey[c.key] = c; });
+
+    assert.ok(byKey.rules && byKey.rules.chars >= 30, 'the rule block must be its own bucket');
+    assert.ok(byKey.rules.label.indexOf('规则') !== -1);
+    assert.ok(byKey.tools && byKey.tools.chars > 0, 'tool output and tool schema share the tools bucket');
+    assert.ok(byKey.dialogue && byKey.dialogue.chars > 0, 'user turns are dialogue');
+
+    /* 排序：占比大的排前面，用户先看到"谁最占地方"。 */
+    for (let i = 1; i < r.categories.length; i++) {
+      assert.ok(r.categories[i - 1].chars >= r.categories[i].chars,
+        'categories must be sorted by size descending');
+    }
+  });
+
+  check('context breakdown never double-counts the system prompt', function () {
+    const cb = require('../src/contextBreakdown');
+    /* 真实请求里 convo[0] 就是 systemPrompt。调用方传的是 convo.slice(1)，
+     * 但这里要钉住"传了也不会重复计"之外的另一半：如果误传进去，
+     * 总量会凭空多一倍，面板直接失真。 */
+    const sys = '## 工具能力\n工具说明';
+    const once = cb.breakdown({ systemPrompt: sys, messages: [] });
+    assert.strictEqual(once.total, sys.length, 'system-only request counts exactly the prompt length');
+    const withSys = cb.breakdown({ systemPrompt: sys, messages: [{ role: 'system', content: sys }] });
+    assert.strictEqual(withSys.total, sys.length * 2,
+      'a system message is counted as its own content (callers must not pass convo[0])');
+  });
+
+  check('token estimate is proportional and never zero for real content', function () {
+    const cb = require('../src/contextBreakdown');
+    assert.strictEqual(cb.estimateTokens(0), 0);
+    assert.ok(cb.estimateTokens(1) >= 1, 'a non-empty text must not report 0 tokens');
+    assert.ok(cb.estimateTokens(1600) > cb.estimateTokens(800), 'more chars must mean more tokens');
+    /* 只要求量级对：中文大致 1.6 字符/token。 */
+    const t = cb.estimateTokens(1600);
+    assert.ok(t >= 800 && t <= 1200, 'the estimate must stay in a sane range, got ' + t);
+  });
+
   /* ---- 规则分层与硬约束格式（v1.18.1） ---- */
   check('project, workspace and long-term rules all reach the prompt, in that order', function () {
     const rules = require('../src/rules');

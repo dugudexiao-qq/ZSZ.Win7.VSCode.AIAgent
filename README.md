@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.18.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.19.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.19.0**：**上下文用量分解面板**。
+  - 以前只知道"用了 46%"，不知道这 46% 是谁占的。现在点顶端记忆条弹出面板：总占用 + 堆叠色条 + 分类清单（系统提示词 / 工具及子智能体 / 对话消息 / 规则与记忆 / 经验 / 技能 / 项目约定），每类一个固定颜色，色条与清单一一对应。
+  - **数字来自真实请求**：`src/contextBreakdown.js` 拆的是真正要发出去的那份 systemPrompt 和 messages，不另算一套理论值 —— 一旦两套逻辑不一致，面板就是在骗人。
+  - 系统提示按段落标题切（`## ` 与 `==== 用户硬性要求 ====`），而不是复算各段长度：复算要重跑一遍 `compileSystemPrompt` 的全部条件，漏一个就错一段。认不出的段落兜底归"系统提示词"，保证分类之和恒等于总量。
+  - 工具输出（`role: tool`）单独归到"工具及子智能体"，不并进对话消息 —— 它常常是大头，混在一起就看不出问题出在哪。
+  - token 数按 1.6 字符/token 估算，只用于显示；裁剪仍按字符预算走，不参与任何决策。
+  - 面板不会自己弹出来（打断阅读），点记忆条才展开；开着的时候每轮跟着刷新。
 - **v1.18.3**：**记忆类提示默认折叠**。
   - 问题：经验记忆的提示整段平铺（"已存入经验记忆：工具 X 必须带 args.path：空参数会被直接拒绝，重发时一次写全…"），一晚上攒十几条就把聊天区挤满，而用户平时并不需要在流水里读全文。
   - 改成可折叠行：默认只显示「已存入经验记忆（共 N 条）」+ 一个三角，点一下才展开全文。占的高度从 3~4 行降到 1 行。

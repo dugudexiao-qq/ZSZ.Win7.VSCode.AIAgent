@@ -26,6 +26,14 @@
   var memDetailItems = document.getElementById('memdetailitems');
   var memExpanded = false;
   var memUserToggled = false;
+  /* v1.19.0：上下文用量分解面板。点记忆条打开。 */
+  var ctxPanel = document.getElementById('ctxpanel');
+  var ctxPct = document.getElementById('ctxpct');
+  var ctxTotal = document.getElementById('ctxtotal');
+  var ctxStack = document.getElementById('ctxstack');
+  var ctxList = document.getElementById('ctxlist');
+  var ctxFoot = document.getElementById('ctxfoot');
+  var ctxClose = document.getElementById('ctxclose');
   var lastMemory = null;
   var authorBtn = document.getElementById('author');
   var rulesBtn = document.getElementById('rules');
@@ -441,6 +449,9 @@
       (Number(mem.messageLimit) || 0) + '）决定。';
     memBar.title = title;
     renderMemoryDetail(mem);
+    /* v1.19.0：面板如果正开着，跟着一起更新 —— 一边跑一边看占比变化，
+     * 这比"关掉再点开才刷新"有用得多。关着就只记数据，不强制弹出。 */
+    if (ctxPanel && !ctxPanel.hidden) { renderContextPanel(mem); }
   }
 
   /* 定时任务的时间戳在历史里是毫秒数，显示成 02:00 就够。 */
@@ -491,6 +502,102 @@
   function gapText(at, now) {
     if (!at) { return ''; }
     return at > now ? '（还有 ' + humanizeGap(at - now) + '）' : '（已到期）';
+  }
+
+  /* ---- v1.19.0：上下文用量分解面板 ----
+   *
+   * 用户真正想知道的不是"用了 46%"，而是"46% 里谁占的"。
+   * 面板内容全部来自宿主回传的真实分解（src/contextBreakdown.js）：
+   * 它拆的是真正要发出去的那份 systemPrompt + messages，不是估算。
+   *
+   * 每个分类固定一种颜色，色条与清单共用 —— 看到橙色最宽，直接能在
+   * 下面找到"对话消息"那一行。颜色走 CSS 变量，跟随主题。 */
+  var CTX_COLORS = {
+    prompt: '#4e9bff',
+    tools: '#3ecf8e',
+    dialogue: '#f0a020',
+    rules: '#a970ff',
+    skills: '#ff6bc1',
+    lessons: '#ffd166',
+    agents: '#8fd3ff'
+  };
+
+  function fmtK(n) {
+    var v = Number(n) || 0;
+    if (v < 1000) { return String(Math.round(v)); }
+    return (Math.round(v / 100) / 10) + 'K';
+  }
+
+  function renderContextPanel(mem) {
+    if (!ctxPanel) { return; }
+    var bd = mem && mem.breakdown;
+    if (!bd || !Array.isArray(bd.categories) || !bd.categories.length) {
+      ctxPanel.hidden = true;
+      return;
+    }
+    var limitTokens = Number(mem.limitTokens) || 0;
+    var usedTokens = Number(bd.totalTokens) || 0;
+
+    ctxPct.textContent = (limitTokens > 0
+      ? Math.round((usedTokens / limitTokens) * 100)
+      : Math.round(Number(mem.percent) || 0)) + '%';
+
+    ctxTotal.textContent = limitTokens > 0
+      ? '已使用 ' + fmtK(usedTokens) + ' / ' + fmtK(limitTokens) + ' token'
+      : '已使用 ' + fmtK(usedTokens) + ' token';
+
+    /* 堆叠条：宽度按分类占比。最小值 2% 是为了让很小的分类仍然看得见，
+     * 否则 0.3% 那一条在视觉上等于不存在。 */
+    ctxStack.textContent = '';
+    bd.categories.forEach(function (c) {
+      var seg = document.createElement('div');
+      seg.className = 'ctx-seg';
+      seg.style.width = Math.max(2, c.percent) + '%';
+      seg.style.background = CTX_COLORS[c.key] || 'var(--vscode-descriptionForeground)';
+      seg.title = c.label + ' · ' + c.percent.toFixed(1) + '%';
+      ctxStack.appendChild(seg);
+    });
+
+    ctxList.textContent = '';
+    bd.categories.forEach(function (c) {
+      var row = document.createElement('div');
+      row.className = 'ctx-row';
+
+      var dot = document.createElement('span');
+      dot.className = 'ctx-dot';
+      dot.style.background = CTX_COLORS[c.key] || 'var(--vscode-descriptionForeground)';
+
+      var name = document.createElement('span');
+      name.className = 'ctx-name';
+      name.textContent = c.label;
+
+      var pct = document.createElement('span');
+      pct.className = 'ctx-val';
+      pct.textContent = c.percent.toFixed(1) + '%';
+
+      row.appendChild(dot);
+      row.appendChild(name);
+      row.appendChild(pct);
+      row.title = c.label + '：' + c.chars + ' 字符 ≈ ' + c.tokens + ' token';
+      ctxList.appendChild(row);
+    });
+
+    /* 底部一句说明：上限来自哪个设置项。用户看到 300K 时要知道去哪改。 */
+    ctxFoot.textContent = limitTokens > 0
+      ? fmtK(limitTokens) + ' 上下文 · 由 win7Agent.maxContextChars 决定'
+      : '上限未配置';
+
+    ctxPanel.hidden = false;
+  }
+
+  function toggleContextPanel(force) {
+    if (!ctxPanel) { return; }
+    var show = force === undefined ? ctxPanel.hidden : force;
+    if (show) {
+      renderContextPanel(lastMemory);
+    } else {
+      ctxPanel.hidden = true;
+    }
   }
 
   function clockLabel(ts) {
@@ -1663,6 +1770,20 @@
       memExpanded = !memExpanded;
       renderMemoryDetail(lastMemory || { forgotten: [], compressed: [] });
     });
+  }
+  /* v1.19.0：点记忆条打开/关闭用量分解面板。
+   * 键盘也要能用：记忆条是 tabindex=0 的进度条，回车/空格打开。 */
+  if (memBar) {
+    memBar.addEventListener('click', function () { toggleContextPanel(); });
+    memBar.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleContextPanel();
+      }
+    });
+  }
+  if (ctxClose) {
+    ctxClose.addEventListener('click', function () { toggleContextPanel(false); });
   }
   /* 页面被切到后台时浏览器会节流 setInterval，回来第一件事就是对一次时间，
    * 否则会先显示一个过期的「还有 3 秒」再跳。

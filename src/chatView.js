@@ -12,6 +12,8 @@ const failure = require('./failure');
 const schedulerLib = require('./scheduler');
 /* v1.17.0：图片识别的体积/类型校验。 */
 const vision = require('./vision');
+/* v1.19.0：上下文用量分解（token 换算 + 分类归因）。 */
+const contextBreakdown = require('./contextBreakdown');
 
 const EXT_ID = manifest.publisher + '.' + manifest.name;
 
@@ -425,9 +427,25 @@ class ChatViewProvider {
       '</div>\n' +
       /* 记忆条：百分比退到后台，主标题直接说「忘了什么 / 压缩了什么」。
        * 需要看细节时展开下面的清单，逐条给出角色与开头，而不是盯着 100%。 */
-      '<div id="membar" class="membar" role="progressbar" aria-label="上下文记忆状态" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">' +
+      '<div id="membar" class="membar" role="progressbar" aria-label="上下文记忆状态" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">' +
         '<div class="membar-track"><div id="memfill" class="membar-fill"></div></div>' +
         '<span id="memtext" class="membar-text">记忆 —</span>' +
+      '</div>\n' +
+      /* v1.19.0：上下文用量分解。点记忆条弹出：总占用 + 堆叠色条 +
+       * 分类清单（系统提示词 / 工具及子智能体 / 对话消息 / 规则 / 经验 / 技能）。
+       * 数字来自真实请求，不是估算 —— 见 src/contextBreakdown.js。 */
+      '<div id="ctxpanel" class="ctxpanel" hidden>' +
+        '<div class="ctx-head">' +
+          '<span class="ctx-title">上下文用量</span>' +
+          '<button id="ctxclose" class="ctx-close" type="button" title="关闭">✕</button>' +
+        '</div>' +
+        '<div class="ctx-big">' +
+          '<span id="ctxpct" class="ctx-pct">0%</span>' +
+          '<span id="ctxtotal" class="ctx-total">已使用 0K</span>' +
+        '</div>' +
+        '<div id="ctxstack" class="ctx-stack"></div>' +
+        '<div id="ctxlist" class="ctx-list"></div>' +
+        '<div id="ctxfoot" class="ctx-foot"></div>' +
       '</div>\n' +
       '<div id="memdetail" class="memdetail" hidden>' +
         '<button id="memdetailhead" class="memdetail-head" type="button" aria-expanded="false" title="展开 / 收起被遗忘或压缩的内容">' +
@@ -531,6 +549,9 @@ class ChatViewProvider {
       committed: used,
       live: live,
       limit: limit,
+      /* v1.19.0：token 口径。char 预算仍是裁剪依据，token 只用来显示 ——
+       * 两者换算见 contextBreakdown.estimateTokens。 */
+      limitTokens: contextBreakdown.estimateTokens(limit),
       percent: percent,
       included: recent.chars,
       includedMessages: recent.messages.length,
@@ -541,7 +562,10 @@ class ChatViewProvider {
       forgotten: forgotten,
       compressedCount: compressedCount,
       compressed: compressed,
-      summarized: summarized
+      summarized: summarized,
+      /* v1.19.0：真实请求的用量分解（谁占了上下文）。
+       * 没有（还没跑过一轮）就是 null，面板会自己隐藏。 */
+      breakdown: this._run().breakdown || null
     };
   }
 
@@ -570,6 +594,10 @@ class ChatViewProvider {
     const run = this._run(sid || this._activeId);
     if (evt.type === 'usage') {
       run.liveExtra = Math.max(0, Number(evt.extraChars) || 0);
+      /* v1.19.0：把这一轮真实的分解结果挂到运行态上，postMemory 会带出去。
+       * 只在有数据时覆盖 —— 报错时 breakdown 为 null，不能把上一次的
+       * 有效数字清空，否则面板会闪一下空白。 */
+      if (evt.breakdown) { run.breakdown = evt.breakdown; }
       if ((sid || this._activeId) === this._activeId) { this._scheduleMemory(); }
       return;
     }
