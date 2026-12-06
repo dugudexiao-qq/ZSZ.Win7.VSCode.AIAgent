@@ -540,6 +540,53 @@ try {
     assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT * FROM users' }).ids, ['sql-review']);
   });
 
+  /* ---- 字符安全（v1.19.3） ---- */
+  check('truncation never splits a surrogate pair (no half-emoji in output)', function () {
+    const p = require('../src/pathUtils');
+    /* 孤立代理是"偶发乱码"的典型来源：界面上是 �，写进文件就是坏字节。
+     * 穷举每个可能的切点，一个都不许漏。 */
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (let pos = 0; pos < 24; pos++) {
+      const s = 'a'.repeat(pos) + '😀' + 'b'.repeat(24);
+      const cut = p.truncate(s, pos + 1);
+      assert.ok(!lone.test(cut), 'truncate left a lone surrogate at cut ' + pos + ': ' + JSON.stringify(cut));
+      const mid = p.truncateMiddle(s + '😀'.repeat(12), 32);
+      assert.ok(!lone.test(mid), 'truncateMiddle left a lone surrogate at cut ' + pos);
+    }
+    /* 正常内容不受影响。 */
+    assert.strictEqual(p.truncate('短文本', 100), '短文本');
+    assert.ok(!lone.test(p.truncate('中文'.repeat(500), 100)));
+  });
+
+  check('a tool path with control chars or a broken surrogate is rejected with a usable message', function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+    /* 这两条校验必须存在，否则 NUL 路径会让 Node 抛内部错误、孤立代理会在
+     * Windows 上悄悄变成另一个文件名 —— 两种都让模型无从下手。 */
+    assert.ok(/control character/.test(src), 'NUL/control chars in a path must be rejected');
+    assert.ok(/broken emoji\/surrogate/.test(src), 'a half-cut emoji in a path must be rejected');
+
+    /* 正则本身要能分清"坏代理"和"正常 emoji"。 */
+    const ctl = /[\u0000-\u001F\u007F]/;
+    const surr = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    assert.ok(ctl.test('a\u0000b.js'), 'NUL must be caught');
+    assert.ok(ctl.test('a\nb.js'), 'a newline in a path must be caught');
+    assert.ok(surr.test('a\uD800b.js'), 'a lone high surrogate must be caught');
+    assert.ok(!surr.test('emoji😀.js'), 'a complete emoji in a filename is fine');
+    assert.ok(!surr.test('src/app.js'), 'ordinary paths must pass');
+  });
+
+  check('rendered markdown escapes anything that could become live HTML', function () {
+    const md = require('../media/markdown.js');
+    ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>',
+      '<svg onload=alert(1)>', '<a href="javascript:x">x</a>'].forEach(function (evil) {
+      const out = md.render(evil);
+      assert.ok(!/<script|<img|<svg|<a\s/i.test(out), 'live tag leaked from: ' + evil);
+      assert.ok(!/href=["']?javascript:/i.test(out), 'javascript: URL leaked from: ' + evil);
+    });
+    /* 正常 markdown 仍要工作。 */
+    assert.ok(/<strong>粗体<\/strong>/.test(md.render('**粗体**')));
+  });
+
   /* ---- 内网判定（v1.19.1） ---- */
   check('intranet detection recognises private endpoints and never the public ones', function () {
     const net = require('../src/networkEnv');

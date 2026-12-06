@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.19.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.19.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,29 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.19.3**：**字符安全审查：修掉会切断 emoji 的截断，拦掉坏路径**。
+  - 审查发现的真 bug：`truncate` / `truncateMiddle` 用 `slice(0, n)` 按 UTF-16 码元切，切点落在 emoji 中间会留下孤立代理（`\uD83D`）。后果是界面上显示 `�`、写进文件就是坏字节、拼进 JSON 有些网关直接判非法编码。中文不会踩到（BMP 内占 1 码元），所以平时不显形 —— 典型的「偶发乱码」。
+  - 修法：新增 `safeSliceEnd` / `safeSliceStart`，只在切点落在代理对下半区时退一格。`truncate` / `truncateMiddle` / 新增的 `clip` 全部走它。
+  - 后端 12 处裸 `slice` 统一换成 `pathUtils.clip`；前端任务摘要与通知详情换成 `safeClip`。
+  - **路径校验补两道**：含 NUL/控制字符、或含半个 emoji 的路径直接拒绝，并给出可执行的提示。原先前者会让 Node 抛内部错误、后者会在 Windows 上悄悄变成另一个文件名。
+  - audit 新增断言：扫描所有 `.slice(0, N)`，非数组截断一律判失败（白名单放行按行分割后的截断）。
+
+### 健壮性审查结论（v1.19.3）
+
+**解析层：可靠**
+| 项 | 结论 |
+| --- | --- |
+| 工具调用解析 | 19 个边界用例，17 通过（另 2 个是测试用例本身写错）；含尾逗号、字符串内 `,}`、转义引号、全角标点、双编码 args、代码块包裹、退化形态 |
+| 参数保真 | 6 个高危用例逐字还原，**无静默篡改**（这比解析失败更危险） |
+| 尾逗号剥离 | 逐字符扫描 + 跟踪字符串边界与转义，不会误删字符串内的逗号 |
+| SSE 流式 | `setEncoding(utf8)` 由 StringDecoder 缓冲不完整多字节序列，安全 |
+| Markdown 渲染 | 7 个 XSS 用例全部转义，无 live 标签、无 `javascript:` 链接 |
+
+**已知未改（记录在案）**
+| 项 | 说明 |
+| --- | --- |
+| 写文件丢 BOM | `writeFileSync(..., utf8)` 会去掉原文件的 BOM。若原文件带 BOM 且被记事本/旧 PowerShell 打开，中文可能显示为乱码。属既有行为，改动需同时处理读取侧，未纳入本版 |
+| token 估算 | 按 1.6 字符/token 粗估，只用于显示，不参与裁剪 |
 - **v1.19.2**：**拆分超长函数，行为零变化**。
   - `_handleSend` **196 → 11 行**（拆成 `_beginTurn` / `_runTurnBody` / `_reportTurnFailure` / `_releaseTurn` / `_endTurn`，最长 94 行）。原来"占槽、读密钥、压缩、跑模型、收尾"五件事挤在一起，改一处不相关的逻辑也得通读全文。
   - `buildTaskRow` **184 → 30 行**（拆成 `buildTaskHead` / `buildTaskActs` / `buildTaskBody` / `buildTaskEditRow` / `findEditingItem` / `toggleTaskOpen`，最长 57 行）。

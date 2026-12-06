@@ -37,7 +37,7 @@ function recentSkillText(history) {
   for (let i = list.length - 1; i >= 0 && out.length < 3; i--) {
     const m = list[i];
     if (!m || m.role !== 'user') { continue; }
-    out.push(String(m.content || '').slice(0, 500));
+    out.push(pathUtils.clip(String(m.content || ''), 500));
   }
   return out.join('\n');
 }
@@ -384,6 +384,22 @@ function safeRelPath(args, label) {
     throw new Error(label + ' requires args.path. Resend exactly as: {"tool":"' + label +
       '","args":{"path":"<workspace-relative path>"}}.');
   }
+  /* v1.19.3：先拦"根本没法当路径用"的字符，再谈越界。
+   *
+   * 否则模型吐出一个带 NUL 的路径（常见于把 \u0000 当成转义失败），
+   * fs 会抛 ERR_INVALID_ARG_VALUE，报错文本是 Node 的内部信息，
+   * 模型看不懂、用户更看不懂，白耗一轮。孤立代理同理 —— Windows 上
+   * 会被截断成另一个文件名，写出去的东西找不回来。
+   *
+   * 这里给的是可执行的提示（"路径里不能有控制字符"），模型能自己改。 */
+  if (/[\u0000-\u001F\u007F]/.test(rel)) {
+    throw new Error(label + ': the path contains a control character (such as \\u0000 or a newline), ' +
+      'which cannot be used in a file name. Resend with a plain path like "src/app.js".');
+  }
+  if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(rel)) {
+    throw new Error(label + ': the path contains a broken emoji/surrogate character. ' +
+      'It was most likely cut in half somewhere upstream — resend the path as-is.');
+  }
   if (!pathUtils.isPathInside(root, rel)) {
     throw new Error('Refusing to access a path outside the workspace folder: ' + rel);
   }
@@ -506,7 +522,7 @@ async function grepTool(args, config) {
     for (let ln = 0; ln < lines.length; ln++) {
       if (!re.test(lines[ln])) { continue; }
       const shown = lines[ln].length > GREP_MAX_LINE_CHARS
-        ? lines[ln].slice(0, GREP_MAX_LINE_CHARS) + '…'
+        ? pathUtils.clip(lines[ln], GREP_MAX_LINE_CHARS) + '…'
         : lines[ln];
       hits.push(rel + ':' + (ln + 1) + ': ' + shown.trim());
       if (hits.length >= maxMatches) { truncated = true; break; }
@@ -686,7 +702,7 @@ async function runCommandTool(args, config, ctx) {
     throw new Error('runCommand requires args.command. Resend exactly as: {"tool":"runCommand","args":{"shell":"powershell","command":"<the full command>"}}.');
   }
   if (!isShellCommandAllowed(command, c.allowedShellCommands)) {
-    throw new Error('Command is not in win7Agent.constraints.allowedShellCommands: ' + command.slice(0, 120));
+    throw new Error('Command is not in win7Agent.constraints.allowedShellCommands: ' + pathUtils.clip(command, 120));
   }
   /* Model asked for a shell it can't have (or none at all): resolve against
    * the user's preferShell setting and what actually exists on this machine.
@@ -696,14 +712,14 @@ async function runCommandTool(args, config, ctx) {
   if (c.confirmShell) {
     if (isUnattended(ctx)) {
       /* 定时任务按推荐放行：否则夜里没人点「Run」，命令确认超时直接把任务掐死。 */
-      emitAutoApprove(ctx, '执行 ' + shellEnv.shellLabel(shell) + ' 命令：' + command.slice(0, 120));
+      emitAutoApprove(ctx, '执行 ' + shellEnv.shellLabel(shell) + ' 命令：' + pathUtils.clip(command, 120));
     } else {
       const waitMs = confirmTimeoutMs(config);
       emitAwaiting(ctx, '等待你确认（命令确认开关）：是否执行 ' + shellEnv.shellLabel(shell) + ' 命令？');
       const answer = await confirmWithTimeout(
         vscode.window.showWarningMessage(
           'ZSZ.Win7.VSCode.AIAgent wants to run a ' + shellEnv.shellLabel(shell) +
-          ' command:\n\n' + command.slice(0, 500) + '\n\n' + proc.describeLimits(config.process),
+          ' command:\n\n' + pathUtils.clip(command, 500) + '\n\n' + proc.describeLimits(config.process),
           { modal: true },
           'Run'
         ),
@@ -734,7 +750,7 @@ async function runCommandTool(args, config, ctx) {
     mismatch = shellEnv.diagnoseMismatch(shell, command,
       String(result.stderr || '') + '\n' + String(result.stdout || '') + '\n' + String(result.error || ''));
   }
-  return 'COMMAND (' + shell + '): ' + command.slice(0, 200) +
+  return 'COMMAND (' + shell + '): ' + pathUtils.clip(command, 200) +
     '\nSTATUS: ' + status + ' | exit=' + result.exitCode + ' | ' + result.durationMs + ' ms' +
     (resolvedShell.note ? '\nNOTE: ' + resolvedShell.note : '') +
     (result.truncated ? ' | output truncated' : '') +
@@ -766,7 +782,7 @@ async function runSubtaskTool(args, config, ctx) {
 
   state.subtasks += 1;
   const index = state.subtasks;
-  const label = '子任务 ' + index + '/' + cap + (depth ? ' · 第' + (depth + 1) + '级' : '') + '：' + goal.slice(0, 70);
+  const label = '子任务 ' + index + '/' + cap + (depth ? ' · 第' + (depth + 1) + '级' : '') + '：' + pathUtils.clip(goal, 70);
   const emit = typeof ctx.emit === 'function' ? ctx.emit : function () {};
   emit({ type: 'subtask', status: 'start', index: index, depth: depth + 1, text: label });
   /* 主代理的工作方式是「请求 → 拿到完整回复 → 本地执行工具 → 再请求」。
@@ -817,7 +833,7 @@ async function runSubtaskTool(args, config, ctx) {
           if (evt.type === 'phase' && evt.text) {
             emit({
               type: 'phase',
-              text: '主任务等待中 · 子任务 ' + index + '：' + String(evt.text).slice(0, 60)
+              text: '主任务等待中 · 子任务 ' + index + '：' + pathUtils.clip(String(evt.text), 60)
             });
           }
         }
@@ -856,7 +872,7 @@ function oneLineError(text) {
     .replace(/\s+/g, ' ')
     .trim();
   if (flat.length <= MAX_ERROR_CHARS) { return flat; }
-  return flat.slice(0, MAX_ERROR_CHARS) + '...';
+  return pathUtils.clip(flat, MAX_ERROR_CHARS) + '...';
 }
 
 /* Remove tool-template fragments (DSML markers, invoke/parameter tags) from a
@@ -902,7 +918,7 @@ async function changeTool(args, config, ctx) {
     return 'CHANGE SKIPPED: 计划模式未开启，直接调用 createFile / saveText / insertText 即可。';
   }
   const reason = String(args.reason || args.why || args.summary || '').trim();
-  const path = String(args.path || args.file || '(未填写路径)').slice(0, 300);
+  const path = pathUtils.clip(String(args.path || args.file || '(未填写路径)'), 300);
   if (!reason) {
     throw new Error('change 需要 args.reason（这一步要改什么、为什么改），一句话就够。');
   }
@@ -1017,7 +1033,7 @@ function prunePendingFixes(map, runSeq) {
 }
 
 function notePendingFix(map, tool, error, runSeq) {
-  const sig = String(error || '').slice(0, 600);
+  const sig = pathUtils.clip(String(error || ''), 600);
   if (!sig) { return; }
   const list = (map.get(tool) || []).slice();
   if (list.some(function (e) { return e.error === sig; })) { return; } // 同一错误重复出现不是新信息
@@ -1345,7 +1361,7 @@ async function runAgent(params) {
         return shown;
       }
 
-      emit({ type: 'tool', text: 'tool -> ' + call.tool + ' ' + JSON.stringify(call.args).slice(0, 200), status: 'call', tool: call.tool });
+      emit({ type: 'tool', text: 'tool -> ' + call.tool + ' ' + pathUtils.clip(JSON.stringify(call.args), 200), status: 'call', tool: call.tool });
       const verdict = rules.checkToolCall(call, config.constraints);
       const callKey = call.tool + '|' + JSON.stringify(call.args || {});
       const priorFails = callFailures.get(callKey) || 0;
@@ -1381,7 +1397,7 @@ async function runAgent(params) {
         const choice = await confirmWithTimeout(
           vscode.window.showWarningMessage(
             'ZSZ.Win7.VSCode.AIAgent wants to call tool ' + call.tool + ' with ' +
-            JSON.stringify(call.args).slice(0, 300) +
+            pathUtils.clip(JSON.stringify(call.args), 300) +
             '\n\n（这是「工具审批」开关 win7Agent.constraints.requireToolApproval，' +
             '不是「命令确认」开关。关闭命令确认不会关闭这一步。）',
             { modal: true },
