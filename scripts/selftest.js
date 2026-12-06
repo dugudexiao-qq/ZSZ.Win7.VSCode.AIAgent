@@ -540,6 +540,41 @@ try {
     assert.deepStrictEqual(skills.renderSkills({ text: 'SELECT * FROM users' }).ids, ['sql-review']);
   });
 
+  /* ---- 内网判定（v1.19.1） ---- */
+  check('intranet detection recognises private endpoints and never the public ones', function () {
+    const net = require('../src/networkEnv');
+    const yes = [
+      'http://192.168.1.20:8080/v1',
+      'http://10.0.0.5:8000/v1',
+      'http://127.0.0.1:11434/v1',
+      'http://localhost:8000/v1',
+      'http://ai-server:8080/v1',      /* 短主机名，无点 */
+      'http://gw.intranet/v1',
+      'http://172.20.1.1/v1',
+      'http://172.31.0.1/v1',
+      'http://box.local/v1'
+    ];
+    yes.forEach(function (u) {
+      assert.strictEqual(net.isIntranetEndpoint(u), true, 'must be intranet: ' + u);
+    });
+
+    const no = [
+      'https://api.openai.com/v1',
+      'https://example.com/v1',
+      'http://172.32.1.1/v1',          /* 172.32 已出私有段 */
+      'http://8.8.8.8/v1',
+      ''
+    ];
+    no.forEach(function (u) {
+      assert.strictEqual(net.isIntranetEndpoint(u), false, 'must NOT be intranet: ' + u);
+    });
+
+    /* 关键取舍：宁可判成公网（多查一次、失败无害），也不要判成内网
+     * （用户明明有公网却永远不检查更新）。无法解析的一律当公网。 */
+    assert.strictEqual(net.isIntranetEndpoint('not a url'), false,
+      'an unparseable address must not be treated as intranet');
+  });
+
   /* ---- 上下文用量分解（v1.19.0） ---- */
   check('context breakdown accounts for every character exactly once', function () {
     const cb = require('../src/contextBreakdown');
@@ -1849,7 +1884,13 @@ try {
   check('the update settings exist with a sane default, and the command is declared', function () {
     const props = manifest.contributes.configuration.properties;
     assert.strictEqual(props['win7Agent.updateRepo'].default, 'dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent');
-    assert.strictEqual(props['win7Agent.checkUpdatesOnStartup'].default, true);
+    /* v1.19.1：默认改为**关闭**。
+     * 这个扩展的主要使用场景是内网隔离环境，那里访问 GitHub 只会白等
+     * 8 秒超时、日志堆报错，用户还以为扩展坏了。想要自动检查的人显式
+     * 打开即可（设置里一行），而"默默超时"没法靠设置关掉 ——
+     * 默认值应当倾向于"不做无用功"。 */
+    assert.strictEqual(props['win7Agent.checkUpdatesOnStartup'].default, false,
+      'startup update check must default OFF: this runs on offline intranets');
     assert.ok(manifest.activationEvents.indexOf('onCommand:win7Agent.checkUpdate') !== -1,
       'the check-update command must activate the extension');
     const cmd = manifest.contributes.commands.filter(function (c) { return c.command === 'win7Agent.checkUpdate'; })[0];

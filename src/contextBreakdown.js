@@ -43,7 +43,6 @@ function splitSegments(text) {
   const out = [];
   const lines = src.split('\n');
   let buf = [];
-  let prev = 0;
 
   function flush() {
     if (!buf.length) { return; }
@@ -57,11 +56,12 @@ function splitSegments(text) {
     /* 分隔线（==== 用户硬性要求 ====）本身开一个新段：它前面是 basePrompt，
      * 后面是规则块，必须分开算。 */
     const isRuleFence = /^=+\s*\S+\s*=+$/.test(line);
-    const isH2 = /^##\s+/.test(line) && prev !== 0;
+    /* 第一行的 "## " 不该切：切出来的空块没有意义，flush 也不会推空块。
+     * 用 buf 是否为空判断"是不是开头"，比另记一个游标简单。 */
+    const isH2 = /^##\s+/.test(line) && buf.length > 0;
     if (isRuleFence || isH2) { flush(); }
     buf.push(line);
     if (isRuleFence) { flush(); }
-    prev += line.length + 1;
   }
   flush();
   return out;

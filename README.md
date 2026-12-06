@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.19.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.19.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,41 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.19.1**：**内网适配审查：启动不再白等更新检查 + 清理死代码**。
+  - 审查发现：`checkUpdatesOnStartup` 默认为 `true`，隔离网里每次启动都会去访问 GitHub，白等 8 秒超时、日志堆报错，用户还以为扩展挂了。**默认改为关闭**。
+  - 新增 `src/networkEnv.js`：从模型服务地址判断是否内网（`10.x` / `172.16-31.x` / `192.168.x` / `127.x` / `.local|.lan|.intranet` / 无点短主机名）。是内网就跳过自动检查，**手动「检查更新」仍然放行**。判断只看字符串，不发任何探测请求。
+  - 判定规则从严：宁可判成公网（多查一次、失败无害），也不判成内网（用户明明有公网却永远不检查）。无法解析的地址一律当公网。
+  - 清理 `contextBreakdown.splitSegments` 里的死变量 `prev` —— 它只被用来判断"是不是第一行"，而 `buf.length > 0` 已经表达了同一件事。
+
+### 代码审查结论（v1.19.1）
+
+按「代码规范 / 轻量化 / 内网可用」三个维度审了一遍，结论如下。
+
+**内网可用性**
+| 项 | 结论 |
+| --- | --- |
+| 内置地址/端口 | 无。不填就连不上，不会偷偷连别处 |
+| 外部 CDN / 字体 / 图片 | 无。样式与图标全在本地 |
+| 遥测 / 埋点 | 无 |
+| webview CSP | `default-src none`，脚本走 nonce，无远程加载 |
+| 启动时外网请求 | 修前有一处（更新检查），修后默认不发 |
+| 模型地址协议 | 支持明文 http（内网中转必需） |
+
+**轻量化**
+| 项 | 结论 |
+| --- | --- |
+| 包体积 | 293 KB，微增 ~7 KB（新增分解模块 154 行） |
+| 上下文拆分开销 | 0.1 ms/次，每轮 2 次，可忽略 |
+| IPC 体积 | 每次 227 字节，一个 20 轮会话约 9 KB |
+| 同步阻塞 IO | 仅 5 处小文件读取（AGENTS.md / 导入文件 / 图片 / 额外 CA） |
+
+**代码规范**
+| 项 | 结论 |
+| --- | --- |
+| 空 catch | 0 处 |
+| 模块导出 | 每个模块单出口 |
+| 可选链 / `??` 等新语法 | 未使用，兼容 Electron 老内核 |
+| 超长函数 | 2 处（`runScheduled` 201 行、`renderAttachments` 471 行），历史遗留，建议后续拆分 |
 - **v1.19.0**：**上下文用量分解面板**。
   - 以前只知道"用了 46%"，不知道这 46% 是谁占的。现在点顶端记忆条弹出面板：总占用 + 堆叠色条 + 分类清单（系统提示词 / 工具及子智能体 / 对话消息 / 规则与记忆 / 经验 / 技能 / 项目约定），每类一个固定颜色，色条与清单一一对应。
   - **数字来自真实请求**：`src/contextBreakdown.js` 拆的是真正要发出去的那份 systemPrompt 和 messages，不另算一套理论值 —— 一旦两套逻辑不一致，面板就是在骗人。

@@ -20,6 +20,7 @@ const settingsAudit = require('./src/settingsAudit');
 const rulePicker = require('./src/rulePicker');
 const schedulerLib = require('./src/scheduler');
 const updateCheck = require('./src/updateCheck');
+const networkEnv = require('./src/networkEnv');
 const modelWindow = require('./src/modelWindow');
 
 const APP = manifest.displayName;
@@ -1584,6 +1585,18 @@ function activate(context) {
     const cfg = updateSettings();
     const gs = context.globalState;
     const last = Number(gs.get(UPDATE_LAST_KEY, 0)) || 0;
+    /* v1.19.1：内网环境下**自动**不查更新。
+     *
+     * 判据：模型服务地址是内网/本机地址，就说明这台机器大概率在隔离网里，
+     * 此时去访问 GitHub 只会白等 8 秒超时（每次启动一次），日志里还堆一堆
+     * 报错。手动点「检查更新」仍然放行 —— 用户明确要求时就试一次，
+     * 失败也看得见原因，比什么都不做更容易排查。
+     *
+     * 这条判断只看模型地址，不发任何探测请求，本身没有网络代价。 */
+    if (!manual && networkEnv.isIntranetEndpoint(runtime.getConfig().baseUrl)) {
+      runtime.log('update check skipped: model endpoint is on the intranet');
+      return false;
+    }
     if (!updateCheck.shouldCheck({ manual: manual, enabled: cfg.enabled, lastCheckAt: last })) {
       return false;
     }
