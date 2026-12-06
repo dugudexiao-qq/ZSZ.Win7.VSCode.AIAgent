@@ -1240,8 +1240,35 @@ class ChatViewProvider {
     return hit || name;
   }
 
+  /* ---- 一轮对话（v1.19.2 拆分）----
+   *
+   * 原来 _handleSend 一个函数 196 行，把"占槽、读密钥、压缩、跑模型、
+   * 收尾"全塞在一起。改一处不相关的逻辑也得通读全文，很容易踩到旁边
+   * 那段的假设（比如 finish 里清 run.cts，而准备段刚建好它）。
+   *
+   * 现在按"一轮的生命周期"拆成三段，_handleSend 只负责串起来：
+   *   _beginTurn   占槽 + 前置检查 + 把用户这条写进历史（失败就 return null）
+   *   _runTurnBody 压缩 + 跑 agent + 落回复
+   *   _endTurn     释放令牌 + 刷新 UI（无论成败都跑）
+   *
+   * 关键不变量：三段共用同一个 ctx（sid / run / token / turnHistory），
+   * 任何一段都不能再去读 this._activeId —— 用户随时可能切走。 */
   async _handleSend(text, entry, meta) {
-    if (!text.trim()) { return; }
+    const ctx = await this._beginTurn(text, entry, meta);
+    if (!ctx) { return; }
+    try {
+      await this._runTurnBody(ctx);
+    } catch (err) {
+      this._reportTurnFailure(ctx, err);
+    } finally {
+      this._endTurn(ctx);
+    }
+  }
+
+  /* 准备一轮：会话归属、占槽、API Key、把用户消息写进历史。
+   * 返回 null 表示这一轮没能开始（已在内部把原因发给了面板）。 */
+  async _beginTurn(text, entry, meta) {
+    if (!text.trim()) { return null; }
     /* v1.18.0：把本轮属于哪个会话钉死在这里。
      *
      * 优先用发起视图锚定的会话（entry.sessionId）—— 用户从哪个面板发的，
@@ -1264,7 +1291,7 @@ class ChatViewProvider {
       // shared session is busy. Don't drop the message; hand it back so its
       // own editable queue keeps it.
       this._postTo(entry, { type: 'queueRejected', text: text });
-      return;
+      return null;
     }
     /* 先占住 busy，再 await：runtime.getApiKey() 是异步的，旧写法把
      * `_busy = true` 放在两个 await 之后，连点两下发送（或面板 + 边栏同时发）
@@ -1274,37 +1301,28 @@ class ChatViewProvider {
     run.cts = new vscode.CancellationTokenSource();
     run.startedAt = Date.now();
     const token = run.cts.token;
-    /* 给「当前会话」的读法一个一致视图：切走之后 this._busy 是别的会话，
-     * 但本轮所有判断必须看自己。 */
-    const releaseSlot = () => {
-      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } }
-      run.cts = null;
-      /* 整个运行态一起清掉：liveText 留着会让下次开这个会话时闪出一段
-       * 上一轮的残留正文。 */
-      this._dropRun(sid);
-      this._publishSessions();
-    };
     /* 只有"我还在前台"时才更新面板上的忙碌态；后台会话完成不能把前台
      * 正在跑的那一轮的 Stop 按钮按掉。 */
     this._setBusyFor(sid, true);
+
     let config;
     let apiKey;
     try {
       config = runtime.getConfig();
       apiKey = await runtime.getApiKey();
     } catch (err) {
-      releaseSlot();
+      this._releaseTurn({ sid: sid, run: run, broadcast: broadcast, released: false });
       this._emitTurn(sid, broadcast, { type: 'error', text: '读取 API Key 失败：' +
         (err && err.message ? err.message : String(err)) }, false);
       this._emitTurn(sid, broadcast, { type: 'done' }, false);
-      return;
+      return null;
     }
     if (!apiKey && !config.localEndpoint) {
-      releaseSlot();
+      this._releaseTurn({ sid: sid, run: run, broadcast: broadcast, released: false });
       this._emitTurn(sid, broadcast, { type: 'error', text: 'This endpoint needs an API key. Click "Set key" first.' }, false);
       /* 也要给一个 done：否则面板会一直以为有任务在飞，排队的下一条永远不发。 */
       this._emitTurn(sid, broadcast, { type: 'done' }, false);
-      return;
+      return null;
     }
 
     /* 定时任务没有 webview 发消息：这一轮的「用户气泡」得由宿主补上，
@@ -1332,111 +1350,144 @@ class ChatViewProvider {
     /* 引入的文件已经在历史里，标签到此为止（「回答结束后还留在输入框」）。 */
     this._consumeAttachments();
 
-    try {
-      /* 自动上下文压缩（v1.10）：历史超过 agent 的同款限额时，先把被淘汰的
-       * 旧消息摘要成一条，替换进会话历史，长任务不再因硬上限丢开头。失败
-       * 静默降级为普通裁剪，绝不影响本轮对话。 */
-      try {
-        const report = await compact.compactIfNeeded({
-          config: config,
-          apiKey: apiKey,
-          history: turnHistory,
-          token: token
-        });
-        if (report && report.ok) {
-          this._saveSessions();
-          /* 压缩把旧消息换成了摘要，占用会掉下来——让记忆条当场回落，
-           * 用户能看见「空间被腾出来了」，而不是等下一轮才变。 */
-          this.postMemory();
-          this._emitTurn(sid, broadcast, { type: 'notice', text: '历史较长，已自动压缩：' + report.dropped +
-            ' 条旧消息 → 摘要 ' + report.summaryChars + ' 字（保留最近 ' + report.kept + ' 条）' }, false);
-        } else if (report && report.error) {
-          runtime.log('compaction skipped: ' + report.error);
-        }
-      } catch (e) {
-        runtime.log('compaction failed (ignored): ' + (e && e.message ? e.message : String(e)));
-      }
+    return {
+      sid: sid,
+      run: run,
+      token: token,
+      turnHistory: turnHistory,
+      broadcast: broadcast,
+      config: config,
+      apiKey: apiKey,
+      unattended: unattended
+    };
+  }
 
-      const snap = [];
-      const reply = await runAgent({
-        config: config,
-        apiKey: apiKey || '',
-        history: turnHistory,
-        token: token,
-        unattended: unattended,
-        rules: {
-          memoryRules: runtime.getMemoryRules(),
-          workspaceRules: runtime.getWorkspaceRules(),
-          projectRules: runtime.getProjectRules(),
-          lessons: runtime.getLessons()
-        },
-        autoLearn: config.autoLearn,
-        /* 跨轮复用同一份失败追踪表，让「上一轮报错、这一轮才修好」也能
-         * 沉淀成经验（只认同一工具的成功，换话题不会误记）。 */
-        pendingFixes: this._pendingFixesFor(sid),
-        /* 工具报错后被修好 → 沉淀成一条长期经验。渲染在这里做：宿主持久化成功后
-         * 才往聊天区发提示，用户能看到「记住了什么」，而不是悄悄改提示词。 */
-        onLesson: async (lesson) => {
-          const saved = await runtime.addLesson(lesson);
-          if (!saved || !saved.ok) { return; }
-          this._emitTurn(sid, broadcast, {
-            type: 'lesson',
-            text: saved.text,
-            id: lesson && lesson.id,
-            count: saved.count,
-            repeated: Boolean(saved.repeated)
-          }, false);
-        },
-        onEvent: (evt) => {
-          this._trackMemory(evt, sid);
-          this._emitTurn(sid, broadcast, evt, false);
-        },
-        snapshots: snap
+  /* 跑这一轮：必要时先压缩历史，再调 agent，把回复写回历史。 */
+  async _runTurnBody(ctx) {
+    const sid = ctx.sid;
+    const broadcast = ctx.broadcast;
+
+    /* 自动上下文压缩（v1.10）：历史超过 agent 的同款限额时，先把被淘汰的
+     * 旧消息摘要成一条，替换进会话历史，长任务不再因硬上限丢开头。失败
+     * 静默降级为普通裁剪，绝不影响本轮对话。 */
+    try {
+      const report = await compact.compactIfNeeded({
+        config: ctx.config,
+        apiKey: ctx.apiKey,
+        history: ctx.turnHistory,
+        token: ctx.token
       });
-      turnHistory.push({ role: 'assistant', content: reply });
-      this._lastAnswer = reply;
-      /* 本轮有真实写入 → 生成可撤回条目发给面板。 */
-      if (snap.length) {
-        const entry = { id: 'snap-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36), at: Date.now(), files: snap.slice() };
-        this._snapshots.unshift(entry);
-        while (this._snapshots.length > 5) { this._snapshots.pop(); }
-        this._emitTurn(sid, broadcast, { type: 'snapshot', id: entry.id, files: snapLib.describeFiles(entry.files) }, false);
+      if (report && report.ok) {
+        this._saveSessions();
+        /* 压缩把旧消息换成了摘要，占用会掉下来——让记忆条当场回落，
+         * 用户能看见「空间被腾出来了」，而不是等下一轮才变。 */
+        this.postMemory();
+        this._emitTurn(sid, broadcast, { type: 'notice', text: '历史较长，已自动压缩：' + report.dropped +
+          ' 条旧消息 → 摘要 ' + report.summaryChars + ' 字（保留最近 ' + report.kept + ' 条）' }, false);
+      } else if (report && report.error) {
+        runtime.log('compaction skipped: ' + report.error);
       }
-    } catch (err) {
-      const text = err && err.message ? err.message : String(err);
-      /* 失败带类型：面板据此决定排队的下一条要不要接着发。超时（模型服务
-       * 慢 / 刚加载 / 网络抖动）和这一轮任务本身无关，队列继续；
-       * 认证、地址、用户 Stop 之类继续发只会同样失败，仍然暂停。 */
-      const kind = failure.classify(text);
-      runtime.log('runAgent failed (' + kind + '): ' + text);
-      this._emitTurn(sid, broadcast, { type: 'error', text: text, kind: kind, queueSafe: failure.queueSafe(kind) }, false);
-    } finally {
-      /* v1.18.0：清的是【本轮】的运行态，不是"当前会话"的 —— 用户可能已经
-       * 切到别的会话，而那边说不定正在跑另一轮。 */
-      if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } }
-      run.cts = null;
-      /* 本轮结束：临时占用要么已经落进 history（assistant 回复），要么被丢弃
-       * （失败的中途工具结果），继续挂在进度条上就是虚高。 */
-      if (this._memoryTimer) { clearTimeout(this._memoryTimer); this._memoryTimer = null; }
-      run.liveExtra = 0;
-      run.liveReply = 0;
-      run.liveText = '';
-      // The webview starts the next queued item on 'done', so clear the host
-      // guard first to avoid a fast round-trip being rejected as "busy".
-      this._emitTurn(sid, broadcast, { type: 'done' }, false);
-      /* 前台正在看这个会话，才需要把 Stop 按钮和计时器收掉；后台会话结束时
-       * 只更新列表上的"运行中"标记，不能动前台的忙碌态。 */
-      if (sid === this._activeId) { this._setBusy(false); }
-      this._dropRun(sid);
-      // 这一轮可能追加了 assistant/tool 消息：落盘并刷新会话列表里的条数。
-      this._publishSessions();
-      this._saveSessions();
-      // A run may have written files or toggled switches: refresh the UI state.
-      this.postState();
-      /* 这一轮结束后，把等待中的定时任务接上（错峰时连排两三条很常见）。 */
-      this._drainAutoQueue();
+    } catch (e) {
+      runtime.log('compaction failed (ignored): ' + (e && e.message ? e.message : String(e)));
+    }
+
+    const snap = [];
+    const reply = await runAgent({
+      config: ctx.config,
+      apiKey: ctx.apiKey || '',
+      history: ctx.turnHistory,
+      token: ctx.token,
+      unattended: ctx.unattended,
+      rules: {
+        memoryRules: runtime.getMemoryRules(),
+        workspaceRules: runtime.getWorkspaceRules(),
+        projectRules: runtime.getProjectRules(),
+        lessons: runtime.getLessons()
+      },
+      autoLearn: ctx.config.autoLearn,
+      /* 跨轮复用同一份失败追踪表，让「上一轮报错、这一轮才修好」也能
+       * 沉淀成经验（只认同一工具的成功，换话题不会误记）。 */
+      pendingFixes: this._pendingFixesFor(sid),
+      /* 工具报错后被修好 → 沉淀成一条长期经验。渲染在这里做：宿主持久化成功后
+       * 才往聊天区发提示，用户能看到「记住了什么」，而不是悄悄改提示词。 */
+      onLesson: async (lesson) => {
+        const saved = await runtime.addLesson(lesson);
+        if (!saved || !saved.ok) { return; }
+        this._emitTurn(sid, broadcast, {
+          type: 'lesson',
+          text: saved.text,
+          id: lesson && lesson.id,
+          count: saved.count,
+          repeated: Boolean(saved.repeated)
+        }, false);
+      },
+      onEvent: (evt) => {
+        this._trackMemory(evt, sid);
+        this._emitTurn(sid, broadcast, evt, false);
+      },
+      snapshots: snap
+    });
+    ctx.turnHistory.push({ role: 'assistant', content: reply });
+    this._lastAnswer = reply;
+    /* 本轮有真实写入 → 生成可撤回条目发给面板。 */
+    if (snap.length) {
+      const snapEntry = { id: 'snap-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36), at: Date.now(), files: snap.slice() };
+      this._snapshots.unshift(snapEntry);
+      while (this._snapshots.length > 5) { this._snapshots.pop(); }
+      this._emitTurn(sid, broadcast, { type: 'snapshot', id: snapEntry.id, files: snapLib.describeFiles(snapEntry.files) }, false);
     }
   }
+
+  /* 把一轮的失败告诉面板。类型决定排队的下一条要不要接着发。 */
+  _reportTurnFailure(ctx, err) {
+    const text = err && err.message ? err.message : String(err);
+    /* 失败带类型：面板据此决定排队的下一条要不要接着发。超时（模型服务
+     * 慢 / 刚加载 / 网络抖动）和这一轮任务本身无关，队列继续；
+     * 认证、地址、用户 Stop 之类继续发只会同样失败，仍然暂停。 */
+    const kind = failure.classify(text);
+    runtime.log('runAgent failed (' + kind + '): ' + text);
+    this._emitTurn(ctx.sid, ctx.broadcast,
+      { type: 'error', text: text, kind: kind, queueSafe: failure.queueSafe(kind) }, false);
+  }
+
+  /* 释放本轮占用的运行态。失败路径（还没进 finally）和正常收尾都走这里，
+   * 所以用 released 标记防止重复释放。 */
+  _releaseTurn(ctx) {
+    if (ctx.released) { return; }
+    ctx.released = true;
+    const run = ctx.run;
+    if (run.cts) { try { run.cts.dispose(); } catch (e) { /* 已释放 */ } }
+    run.cts = null;
+    /* 整个运行态一起清掉：liveText 留着会让下次开这个会话时闪出一段
+     * 上一轮的残留正文。 */
+    this._dropRun(ctx.sid);
+    this._publishSessions();
+    if (ctx.sid === this._activeId) { this._setBusy(false); }
+  }
+
+  /* 收尾：无论成败都要做。清临时占用、发 done、刷新列表与状态。 */
+  _endTurn(ctx) {
+    /* v1.18.0：清的是【本轮】的运行态，不是"当前会话"的 —— 用户可能已经
+     * 切到别的会话，而那边说不定正在跑另一轮。 */
+    this._releaseTurn(ctx);
+    /* 本轮结束：临时占用要么已经落进 history（assistant 回复），要么被丢弃
+     * （失败的中途工具结果），继续挂在进度条上就是虚高。 */
+    if (this._memoryTimer) { clearTimeout(this._memoryTimer); this._memoryTimer = null; }
+    ctx.run.liveExtra = 0;
+    ctx.run.liveReply = 0;
+    ctx.run.liveText = '';
+    // The webview starts the next queued item on 'done', so clear the host
+    // guard first to avoid a fast round-trip being rejected as "busy".
+    this._emitTurn(ctx.sid, ctx.broadcast, { type: 'done' }, false);
+    // 这一轮可能追加了 assistant/tool 消息：落盘并刷新会话列表里的条数。
+    this._publishSessions();
+    this._saveSessions();
+    // A run may have written files or toggled switches: refresh the UI state.
+    this.postState();
+    /* 这一轮结束后，把等待中的定时任务接上（错峰时连排两三条很常见）。 */
+    this._drainAutoQueue();
+  }
+
 
   /* ---- scheduled tasks ---- */
 

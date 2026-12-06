@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.19.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.19.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,12 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.19.2**：**拆分超长函数，行为零变化**。
+  - `_handleSend` **196 → 11 行**（拆成 `_beginTurn` / `_runTurnBody` / `_reportTurnFailure` / `_releaseTurn` / `_endTurn`，最长 94 行）。原来"占槽、读密钥、压缩、跑模型、收尾"五件事挤在一起，改一处不相关的逻辑也得通读全文。
+  - `buildTaskRow` **184 → 30 行**（拆成 `buildTaskHead` / `buildTaskActs` / `buildTaskBody` / `buildTaskEditRow` / `findEditingItem` / `toggleTaskOpen`，最长 57 行）。
+  - `compileSystemPrompt` **176 → 69 行**：大段固定文案（工具说明、工作方式、子任务、计划模式）搬到新的 `src/promptText.js`，函数只剩"按条件决定加哪段"的骨架。
+  - **验证方式**：拆分前后对同一组输入编译系统提示，逐字比对输出完全一致 —— 重构不改行为，必须能被证明，不能靠"看起来一样"。
+  - audit 新增断言：任何函数超过 150 行即判失败（白名单只有 `activate`，它是命令注册表，长度等于命令数，不属逻辑纠缠）。
 - **v1.19.1**：**内网适配审查：启动不再白等更新检查 + 清理死代码**。
   - 审查发现：`checkUpdatesOnStartup` 默认为 `true`，隔离网里每次启动都会去访问 GitHub，白等 8 秒超时、日志堆报错，用户还以为扩展挂了。**默认改为关闭**。
   - 新增 `src/networkEnv.js`：从模型服务地址判断是否内网（`10.x` / `172.16-31.x` / `192.168.x` / `127.x` / `.local|.lan|.intranet` / 无点短主机名）。是内网就跳过自动检查，**手动「检查更新」仍然放行**。判断只看字符串，不发任何探测请求。
