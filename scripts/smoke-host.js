@@ -830,10 +830,11 @@ async function main() {
   console.log('  PASS  completion is a subtle accent rule/tag, not a wall of green; failures stay red');
 
   const agentJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
-  const rulesJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
+  /* v1.19.2：工具说明文案搬到了 promptText.js。 */
+  const promptTextJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'promptText.js'), 'utf8');
   assert.ok(/case 'createFile'/.test(agentJs) && /async function createFileTool/.test(agentJs), 'createFile tool must be implemented and dispatched');
   assert.ok(/mkdirSync/.test(agentJs) && /recursive: true/.test(agentJs), 'createFile must create missing parent directories');
-  assert.ok(/createFile/.test(rulesJs) && /工具能力/.test(rulesJs), 'createFile must be gated by constraints and always advertised in the prompt');
+  assert.ok(/createFile/.test(promptTextJs) && /工具能力/.test(promptTextJs), 'createFile must be gated by constraints and always advertised in the prompt');
   const basePrompt = manifest.contributes.configuration.properties['win7Agent.systemPrompt'].default;
   assert.ok(/createFile/.test(basePrompt), 'default system prompt must mention createFile');
   assert.ok(/以下方「工具能力」/.test(basePrompt),

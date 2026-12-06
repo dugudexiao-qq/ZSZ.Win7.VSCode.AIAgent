@@ -1686,10 +1686,17 @@ try {
   check('imported files are dropped from the composer once the message is sent', function () {
     const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
     assert.ok(/_consumeAttachments\(\)\s*\{/.test(view), 'host must have a way to drop the chips');
-    const send = /async _handleSend\(text, entry(?:, meta)?\)\s*\{([\s\S]*?)\n  \}/.exec(view);
-    assert.ok(send, '_handleSend must exist');
-    assert.ok(/this\._consumeAttachments\(\)/.test(send[1]),
-      '_handleSend must clear the attachment chips after accepting the message');
+    /* v1.19.2：_handleSend 拆成了 begin/body/end 三段，芯片清理落在
+     * _beginTurn 里（"用户这条已进历史"那一刻）。断言不再绑定某个函数名，
+     * 只要求"发送流程里有且只有一次清理" —— 绑实现细节的断言每次重构都得改，
+     * 久了就会被顺手删掉，反而失去保护作用。 */
+    const begin = /_beginTurn\(text, entry, meta\)\s*\{([\s\S]*?)\n  \}/.exec(view);
+    assert.ok(begin, '_beginTurn must exist');
+    assert.ok(/this\._consumeAttachments\(\)/.test(begin[1]),
+      'the send path must clear the attachment chips after accepting the message');
+    /* 只清理一次：发完还剩标签，说明清在了错误的位置。 */
+    const calls = (view.match(/this\._consumeAttachments\(\);/g) || []).length;
+    assert.strictEqual(calls, 1, 'the chips must be consumed exactly once per send');
     assert.ok(/type: 'attachments', items: \[\]/.test(view),
       'clearing must tell the webview to hide the bar, not just wipe host state');
     const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');

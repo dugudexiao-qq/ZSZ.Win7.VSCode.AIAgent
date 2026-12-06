@@ -1215,6 +1215,53 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('no function grows past a readable size (v1.19.2)', function () {
+      /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
+       * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了
+       * "改一改不用先读 200 行"。
+       *
+       * 只查顶层方法（缩进 0/2/4 的函数声明），嵌套箭头函数不算 ——
+       * 事件回调天然短，而把 switch 里的 case 当函数会误报。 */
+      const files = ['src/chatView.js', 'src/agent.js', 'media/chat.js',
+        'src/rules.js', 'src/runtime.js', 'extension.js'];
+      /* 白名单：extension.js 的 activate 是唯一入口，天然就是一张注册表。
+       * 27 个 registerCommand 各自依赖 activate 内部的闭包（provider、refresh、
+       * armSchedules…），硬拆要么传十几个参数，要么把它们提成模块级全局 ——
+       * 两条路都比保持现状更糟。它的长度等于「有多少命令」，不是逻辑纠缠。
+       * 显式记下这个决定，免得以后被当成漏网之鱼反复翻出来。 */
+      const ALLOWED = { 'extension.js': ['activate'] };
+      const offenders = [];
+      files.forEach(function (f) {
+        const lines = fs.readFileSync(path.join(__dirname, '..', f), 'utf8').split('\n');
+        const decls = [];
+        lines.forEach(function (line, i) {
+          if (/^\s*(switch|for|while|if|catch|else|do|return)\b/.test(line)) { return; }
+          const m2 = line.match(/^(\s{0,4})function\s+([a-zA-Z_]\w*)\s*\(/);
+          const m = line.match(/^(\s{0,4})(?:async\s+)?([a-zA-Z_]\w*)\s*\([^)]*\)\s*\{\s*$/);
+          /* 单行函数（{ 与 } 同一行）不算长函数：闭合括号的缩进匹配
+           * 会一直找到下一个同名缩进的 }，把它后面的整段都算进来 ——
+           * 这正是 onThought 被判成 282 行的原因。 */
+          if (/{s*.*}s*$/.test(line)) { return; }
+          if (m2) { decls.push({ name: m2[2], line: i, indent: m2[1].length }); }
+          else if (m) { decls.push({ name: m[2], line: i, indent: m[1].length }); }
+        });
+        decls.forEach(function (d) {
+          let end = d.line;
+          for (let k = d.line + 1; k < lines.length; k++) {
+            const l = lines[k];
+            if (l.trim() === '}' && (l.length - l.trimStart().length) === d.indent) { end = k; break; }
+          }
+          const len = end - d.line;
+          if (len <= 150) { return; }
+          const allow = ALLOWED[f] || [];
+          if (allow.indexOf(d.name) !== -1) { return; }
+          offenders.push(f + ': ' + d.name + ' = ' + len + ' 行');
+        });
+      });
+      assert.deepStrictEqual(offenders, [],
+        'these functions are too long to change safely — split them:\n  ' + offenders.join('\n  '));
+    });
+
     await test('context breakdown measures the real request, not a guess (v1.19.0)', function () {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'contextBreakdown.js'), 'utf8');
     const agentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
@@ -1372,13 +1419,15 @@ async function main() {
   await test('grep and batch readFile are wired end to end (v1.16.0)', function () {
     const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
     const proto = fs.readFileSync(path.join(__dirname, '..', 'src', 'toolProtocol.js'), 'utf8');
-    const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rules.js'), 'utf8');
+    /* v1.19.2：提示文案搬到了 promptText.js。断言跟着文案走 ——
+     * 它要保证的是“模型能看到这句话”，而不是“这句话在哪个文件里”。 */
+    const promptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'promptText.js'), 'utf8');
 
     /* 三关必须都过：协议认、分发有、提示说。少一关就等于没加。 */
     assert.ok(/TOOL_NAMES = \[[^\]]*'grep'/.test(proto), 'grep must be in TOOL_NAMES or the repair branch drops it');
     assert.ok(/case 'grep':/.test(agent), 'grep must be dispatched in runTool');
-    assert.ok(/先用 grep/.test(rulesSrc), 'the prompt must tell the model to grep before reading files one by one');
-    assert.ok(/readFile 的 paths/.test(rulesSrc), 'the prompt must document the batch read');
+    assert.ok(/先用 grep/.test(promptSrc), 'the prompt must tell the model to grep before reading files one by one');
+    assert.ok(/readFile 的 paths/.test(promptSrc), 'the prompt must document the batch read');
 
     /* 权限：grep 是读操作，仍要过 allowedReadGlobs；不能绕过。 */
     assert.ok(/isPathAllowed\(rel, globs\)/.test(agent), 'grep must respect allowedReadGlobs');

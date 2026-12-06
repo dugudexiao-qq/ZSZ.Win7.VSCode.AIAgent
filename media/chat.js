@@ -770,47 +770,19 @@
 
   /* 一条任务：折叠态只有一行（图标 + 时间 + 摘要 + 拖动/展开/操作），
    * 展开后加一行全文和更细的操作。 */
+  /* ---- 任务行渲染（v1.19.2 拆分）----
+   *
+   * 原来 buildTaskRow 一个函数 184 行，把"编辑态、行头、展开体、事件绑定"
+   * 四件事揉在一起，改其中一个按钮都得在 180 行里找位置。
+   *
+   * 现在按 DOM 结构拆：入口负责判断走哪个形态，其余各管一段。
+   * 共用的是 row / open / renderTasks —— 它们本来就是同一份状态。 */
   function buildTaskRow(row, index) {
-    var el = document.createElement('div');
+    var editing = findEditingItem(row);
+    if (editing) { return buildTaskEditRow(row, editing); }
+
     var open = openTasks[row.id] === true;
-    var editing = null;
-    if (row.kind === 'queue') {
-      for (var q = 0; q < queue.length; q++) {
-        if ('q:' + queue[q].id === row.id && queue[q].editing) { editing = queue[q]; }
-      }
-    }
-    if (editing) {
-      /* 编辑态：不参与拖动（拖动会带走正在输入的焦点），单独一块。 */
-      el.className = 'task-row is-queued editing';
-      el.setAttribute('data-id', row.id);
-      el.setAttribute('data-kind', row.kind);
-      var ta = document.createElement('textarea');
-      ta.className = 'task-edit';
-      ta.rows = 3;
-      ta.value = editing.text;
-      el.appendChild(ta);
-      var editBar = document.createElement('div');
-      editBar.className = 'task-bodybar';
-      editBar.appendChild(smallBtn('保存', '保存修改', '', function () {
-        var v = ta.value.trim();
-        if (!v) {
-          for (var k = 0; k < queue.length; k++) {
-            if ('q:' + queue[k].id === row.id) { queue.splice(k, 1); break; }
-          }
-        } else {
-          editing.text = v;
-          editing.editing = false;
-        }
-        renderTasks();
-      }));
-      editBar.appendChild(smallBtn('取消', '放弃修改', '', function () {
-        editing.editing = false;
-        renderTasks();
-      }));
-      el.appendChild(editBar);
-      setTimeout(function () { ta.focus(); }, 0);
-      return el;
-    }
+    var el = document.createElement('div');
     el.className = 'task-row ' + (row.kind === 'once' ? 'is-once' : 'is-queued') +
       (row.disabled ? ' disabled' : '') + (open ? ' open' : '');
     el.setAttribute('data-id', row.id);
@@ -818,6 +790,77 @@
     el.setAttribute('draggable', 'true');
     el.setAttribute('role', 'listitem');
 
+    var head = buildTaskHead(row, open);
+    el.appendChild(head);
+    if (open) { el.appendChild(buildTaskBody(row)); }
+
+    /* 点行体切换展开；键盘 Enter / 空格同样可用。拖动由鼠标按住整行完成。 */
+    head.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.task-act')) { return; }
+      toggleTaskOpen(row.id, open);
+    });
+    head.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleTaskOpen(row.id, open);
+      }
+    });
+    return el;
+  }
+
+  /* 这条待发送消息是否正处于编辑态；是就返回它。 */
+  function findEditingItem(row) {
+    if (row.kind !== 'queue') { return null; }
+    for (var q = 0; q < queue.length; q++) {
+      if ('q:' + queue[q].id === row.id && queue[q].editing) { return queue[q]; }
+    }
+    return null;
+  }
+
+  function toggleTaskOpen(id, open) {
+    if (open) { delete openTasks[id]; } else { openTasks[id] = true; }
+    renderTasks();
+  }
+
+  /* 编辑态：不参与拖动（拖动会带走正在输入的焦点），单独一块。 */
+  function buildTaskEditRow(row, editing) {
+    var el = document.createElement('div');
+    el.className = 'task-row is-queued editing';
+    el.setAttribute('data-id', row.id);
+    el.setAttribute('data-kind', row.kind);
+
+    var ta = document.createElement('textarea');
+    ta.className = 'task-edit';
+    ta.rows = 3;
+    ta.value = editing.text;
+    el.appendChild(ta);
+
+    var editBar = document.createElement('div');
+    editBar.className = 'task-bodybar';
+    editBar.appendChild(smallBtn('保存', '保存修改', '', function () {
+      var v = ta.value.trim();
+      if (!v) {
+        /* 清空即删除：留一条空消息在队列里没有意义。 */
+        for (var k = 0; k < queue.length; k++) {
+          if ('q:' + queue[k].id === row.id) { queue.splice(k, 1); break; }
+        }
+      } else {
+        editing.text = v;
+        editing.editing = false;
+      }
+      renderTasks();
+    }));
+    editBar.appendChild(smallBtn('取消', '放弃修改', '', function () {
+      editing.editing = false;
+      renderTasks();
+    }));
+    el.appendChild(editBar);
+    setTimeout(function () { ta.focus(); }, 0);
+    return el;
+  }
+
+  /* 行头：拖动把手 + 类型徽标 + 时间 + 重复 + 暂停标记 + 摘要 + 操作按钮。 */
+  function buildTaskHead(row, open) {
     var head = document.createElement('div');
     head.className = 'task-line';
     head.setAttribute('tabindex', '0');
@@ -842,12 +885,13 @@
     var when = document.createElement('span');
     when.className = 'task-when';
     var whenText = document.createElement('span');
-    whenText.textContent = row.kind === 'once' ? row.when : row.when;
+    whenText.textContent = row.when;
     var gap = document.createElement('span');
     gap.className = 'task-gap';
     gap.textContent = row.gap;
     when.appendChild(whenText);
     when.appendChild(gap);
+    /* 倒计时靠外部定时更新这两个节点，不重绘整行（重绘会打断拖动和焦点）。 */
     row._whenEl = whenText;
     row._gapEl = gap;
     head.appendChild(when);
@@ -870,11 +914,16 @@
     summary.textContent = row.kind === 'once' ? shortLine(row.text, 40) : shortLine(row.text, 44);
     head.appendChild(summary);
 
+    head.appendChild(buildTaskActs(row, open));
+    return head;
+  }
+
+  /* 行头右侧的操作按钮组。 */
+  function buildTaskActs(row, open) {
     var acts = document.createElement('div');
     acts.className = 'task-acts';
     acts.appendChild(smallBtn(open ? '收起' : '展开', open ? '收起全文' : '展开看全文', 'task-expand', function () {
-      if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
-      renderTasks();
+      toggleTaskOpen(row.id, open);
     }));
     if (row.kind === 'once') {
       acts.appendChild(smallBtn(row.disabled ? '启用' : '暂停',
@@ -895,66 +944,51 @@
     }
     acts.appendChild(smallBtn('✕', row.kind === 'once' ? '撤销这条定时任务' : '撤回这条待发送消息', 'ic',
       function () { taskRemove(row); }));
-    head.appendChild(acts);
-
-    el.appendChild(head);
-
-    if (open) {
-      var body = document.createElement('div');
-      body.className = 'task-body';
-      var pre = document.createElement('div');
-      pre.className = 'task-fulltext';
-      pre.textContent = row.text || '（空）';
-      body.appendChild(pre);
-      var bar = document.createElement('div');
-      bar.className = 'task-bodybar';
-      row._bar = bar;
-      if (row.kind === 'once') {
-        bar.appendChild(smallBtn('↑', '上移（更早执行）', 'ic', function () {
-          taskMove(row.id, -1);
-        }));
-        bar.appendChild(smallBtn('↓', '下移（更晚执行）', 'ic', function () {
-          taskMove(row.id, 1);
-        }));
-        bar.appendChild(smallBtn('立即执行', '现在就跑这一条', '', function () {
-          vscode.postMessage({ type: 'taskAction', id: row.id, action: 'run' });
-        }));
-        bar.appendChild(smallBtn('复制到输入框', '把任务内容填进输入框再改一改', '', function () {
-          inputEl.value = row.text;
-          inputEl.focus();
-        }));
-      } else {
-        bar.appendChild(smallBtn('↑', '上移（更早发送）', 'ic', function () { taskMove(row.id, -1); }));
-        bar.appendChild(smallBtn('↓', '下移（更晚发送）', 'ic', function () { taskMove(row.id, 1); }));
-        bar.appendChild(smallBtn('复制到输入框', '把内容填进输入框再改一改', '', function () {
-          inputEl.value = row.text;
-          inputEl.focus();
-        }));
-        bar.appendChild(smallBtn('删改后重发', '取出这条并撤回', '', function () {
-          inputEl.value = row.text;
-          taskRemove(row);
-          inputEl.focus();
-        }));
-      }
-      body.appendChild(bar);
-      el.appendChild(body);
-    }
-
-    /* 点行体切换展开；键盘 Enter / 空格同样可用。拖动由鼠标按住整行完成。 */
-    head.addEventListener('click', function (e) {
-      if (e.target && e.target.closest && e.target.closest('.task-act')) { return; }
-      if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
-      renderTasks();
-    });
-    head.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        if (open) { delete openTasks[row.id]; } else { openTasks[row.id] = true; }
-        renderTasks();
-      }
-    });
-    return el;
+    return acts;
   }
+
+  /* 展开体：全文 + 底部按钮（上移/下移/立即执行/复制/重发）。
+   * 定时任务和待发送的按钮集不同，所以按 kind 分支，但骨架一致。 */
+  function buildTaskBody(row) {
+    var body = document.createElement('div');
+    body.className = 'task-body';
+
+    var pre = document.createElement('div');
+    pre.className = 'task-fulltext';
+    pre.textContent = row.text || '（空）';
+    body.appendChild(pre);
+
+    var bar = document.createElement('div');
+    bar.className = 'task-bodybar';
+    row._bar = bar;
+
+    if (row.kind === 'once') {
+      bar.appendChild(smallBtn('↑', '上移（更早执行）', 'ic', function () { taskMove(row.id, -1); }));
+      bar.appendChild(smallBtn('↓', '下移（更晚执行）', 'ic', function () { taskMove(row.id, 1); }));
+      bar.appendChild(smallBtn('立即执行', '现在就跑这一条', '', function () {
+        vscode.postMessage({ type: 'taskAction', id: row.id, action: 'run' });
+      }));
+      bar.appendChild(smallBtn('复制到输入框', '把任务内容填进输入框再改一改', '', function () {
+        inputEl.value = row.text;
+        inputEl.focus();
+      }));
+    } else {
+      bar.appendChild(smallBtn('↑', '上移（更早发送）', 'ic', function () { taskMove(row.id, -1); }));
+      bar.appendChild(smallBtn('↓', '下移（更晚发送）', 'ic', function () { taskMove(row.id, 1); }));
+      bar.appendChild(smallBtn('复制到输入框', '把内容填进输入框再改一改', '', function () {
+        inputEl.value = row.text;
+        inputEl.focus();
+      }));
+      bar.appendChild(smallBtn('删改后重发', '取出这条并撤回', '', function () {
+        inputEl.value = row.text;
+        taskRemove(row);
+        inputEl.focus();
+      }));
+    }
+    body.appendChild(bar);
+    return body;
+  }
+
 
   function taskRemove(row) {
     if (row.kind === 'once') {
