@@ -1215,7 +1215,25 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
-    await test('README carries no hard-coded version outside the badge (v1.18.2)', function () {
+    await test('context breakdown measures the real request, not a guess (v1.19.0)', function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'contextBreakdown.js'), 'utf8');
+    const agentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+
+    /* 必须按真正发出去的 systemPrompt 拆，而不是另算一套理论值。 */
+    assert.ok(/systemPrompt:\s*systemPrompt/.test(agentSrc),
+      'the breakdown must be computed from the prompt that is actually sent');
+    assert.ok(/convo\.slice\(1\)/.test(agentSrc),
+      'the system prompt is convo[0] — passing the whole convo would double-count it');
+    /* 分类要覆盖到用户关心的那几项。 */
+    ['系统提示词', '工具及子智能体', '对话消息', '规则', '技能'].forEach(function (label) {
+      assert.ok(src.indexOf(label) !== -1 || agentSrc.indexOf(label) !== -1,
+        'the breakdown must account for "' + label + '"');
+    });
+    /* 兜底：认不出的段落也要被归类，否则总量会小于实际。 */
+    assert.ok(/return \{ key: 'prompt'/.test(src), 'unknown segments need a fallback bucket');
+  });
+
+  await test('README carries no hard-coded version outside the badge (v1.18.2)', function () {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
 
     /* 只允许 shields.io 徽章里出现具体版本号。别处一旦写死，下次发版就

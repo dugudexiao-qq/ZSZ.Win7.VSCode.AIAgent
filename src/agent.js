@@ -25,6 +25,8 @@ const fileIndex = require('./fileIndex');
 const skills = require('./skills');
 /* v1.17.0：图片识别（PNG/JPG 等）。 */
 const vision = require('./vision');
+/* v1.19.0：上下文用量分解（系统/工具/对话/规则/技能）。 */
+const contextBreakdown = require('./contextBreakdown');
 
 /* 取最近几条用户消息拼成一段文本，供 skills.matches 判断"这轮在聊什么"。
  * 只取用户侧：assistant 自己写的内容会污染匹配（它可能顺口提到 SQL，
@@ -1151,7 +1153,25 @@ async function runAgent(params) {
       const m = convo[i];
       if (m && typeof m.content === 'string') { total += m.content.length; }
     }
-    emit({ type: 'usage', extraChars: Math.max(0, total - baseConvoChars), messages: convo.length });
+    /* v1.19.0：同时把"谁占了上下文"算出来一起报。
+     * 用真正要发出去的 convo 与 systemPrompt，不另算一套理论值 ——
+     * 面板上的分类必须与实际请求逐字对应，否则数字骗人。 */
+    let breakdown = null;
+    try {
+      breakdown = contextBreakdown.breakdown({
+        systemPrompt: systemPrompt,
+        messages: convo.slice(1)   // 第一条就是 systemPrompt，别重复计
+      });
+    } catch (e) {
+      if (runtime.log) { runtime.log('context breakdown skipped: ' + (e && e.message)); }
+      breakdown = null;
+    }
+    emit({
+      type: 'usage',
+      extraChars: Math.max(0, total - baseConvoChars),
+      messages: convo.length,
+      breakdown: breakdown
+    });
   }
 
   function phase(text) {
