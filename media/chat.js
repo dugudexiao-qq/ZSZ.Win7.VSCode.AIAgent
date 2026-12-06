@@ -169,7 +169,7 @@
     if (notice && notice.detail) {
       var detail = document.createElement('div');
       detail.className = 'tool-detail';
-      detail.textContent = notice.detail.slice(0, 200);
+      detail.textContent = safeClip(notice.detail, 200);
       el.appendChild(detail);
     }
     lastToolBadge = document.createElement('span');
@@ -762,10 +762,25 @@
     taskPauseBtn.disabled = queued === 0 && !queuePaused;
   }
 
+  /* v1.19.3：按码位安全截断，别把 emoji 切成半个。
+   *
+   * 原来直接 slice(0, n)：只要切点落在一个代理对中间（任何 emoji、
+   * 部分生僻汉字都是 2 个码元的代理对），后面那个半字符就渲染成 �。
+   * 任务摘要、通知详情都会中招 —— 用户看到的是莫名其妙的一个方块。 */
+  function safeClip(text, n) {
+    var s = String(text === undefined || text === null ? '' : text);
+    var max = Number(n) || 0;
+    if (max <= 0 || s.length <= max) { return s; }
+    var end = max;
+    var code = s.charCodeAt(end - 1);
+    if (code >= 0xD800 && code <= 0xDBFF) { end -= 1; }
+    return s.slice(0, end);
+  }
+
   function shortLine(text, n) {
     var clean = String(text || '').replace(/\s+/g, ' ').trim();
     var max = n || 24;
-    return clean.length > max ? clean.slice(0, max) + '…' : clean;
+    return clean.length > max ? safeClip(clean, max) + '…' : clean;
   }
 
   /* 一条任务：折叠态只有一行（图标 + 时间 + 摘要 + 拖动/展开/操作），

@@ -1215,6 +1215,45 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('no text is cut in the middle of a surrogate pair (v1.19.3)', function () {
+      /* 孤立代理是"偶发乱码"最典型的来源：切点落在 emoji 的两个码元之间，
+       * 界面上渲染成 �，写进文件就是坏字节。
+       *
+       * 查两件事：
+       *   ① 显示层的短文本截断必须走安全函数（safeClip / shortLine）；
+       *   ② 后端所有字符串截断必须走 pathUtils.clip / truncate。
+       *
+       * 放行数组截断（list.slice(0, n) 切的是元素，不涉及码元）和
+       * 按行分割后的截断 —— 它们天然不会切在字符中间。 */
+      const scans = [
+        { file: 'media/chat.js', bad: /\.slice\(0, *[0-9]+\)/g },
+        { file: 'src/agent.js', bad: /\.slice\(0, *[A-Z][A-Z0-9_]*\)/g }
+      ];
+      const offenders = [];
+      scans.forEach(function (sc) {
+        const src = fs.readFileSync(path.join(__dirname, '..', sc.file), 'utf8');
+        const lines = src.split('\n');
+        lines.forEach(function (line, i) {
+          if (!sc.bad.test(line)) { return; }
+          sc.bad.lastIndex = 0;
+          /* 数组：含 slice 的对象名是 list/items/rows/files/… 之类，跳过。 */
+          if (/(^|[^A-Za-z0-9_])(list|items|rows|files|hits|flat|batch|scored|queue|msgs|arr|lines|parts|entries)\.slice\(/.test(line)) { return; }
+          /* pathUtils 内部的实现本身就在做安全切分。 */
+          if (/safeSliceEnd|safeClip|charCodeAt/.test(line)) { return; }
+          offenders.push(sc.file + ':' + (i + 1) + ' ' + line.trim().slice(0, 70));
+        });
+      });
+      assert.deepStrictEqual(offenders, [],
+        'these truncations may split a surrogate pair — use pathUtils.clip / safeClip:\n  ' +
+        offenders.join('\n  '));
+
+      /* 安全函数必须真的在用。 */
+      const agentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+      assert.ok(/pathUtils\.clip\(/.test(agentSrc), 'agent must truncate via pathUtils.clip');
+      const chatSrc = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      assert.ok(/function safeClip\(/.test(chatSrc), 'the webview needs its own safe clip helper');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了
