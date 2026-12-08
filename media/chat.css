@@ -1618,3 +1618,60 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 }
 /* 记忆条可点：给出提示，别让人以为只是个进度条 */
 .membar { cursor: pointer; }
+
+/* v1.20.0：后台会话完成提示
+ *
+ * 两种状态必须长得不一样，否则用户分不清"还在跑"和"跑完了"：
+ *   运行中  ● 脉动（已有）
+ *   已完成  红底数字 / 绿色"完成"标签
+ * 完成用绿色而不是红色：这是"好了"，不是"出错了"。 */
+
+/* 切换按钮右上角的未读数字。用绝对定位贴在按钮上，不占布局宽度 ——
+ * 窄面板里按钮本来就紧张。 */
+.sess-btn { position: relative; }
+.sess-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--vscode-charts-green, #3fb950);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+  font-weight: 600;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+/* 有未读时按钮文字也提一下亮度，让整块更显眼。 */
+.sess-btn.has-done {
+  outline: 1px solid var(--vscode-charts-green, #3fb950);
+  outline-offset: -1px;
+}
+
+/* 菜单里那一行的"完成"小标签。
+ *
+ * 注意不能用 color-mix()：VS Code 1.70.2 基于 Chromium 98，要 111+ 才支持，
+ * 在老环境里整条声明会被丢弃，标签就变成没有底色。这里改成半透明色值，
+ * 老内核也认。 */
+.s-done {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(63, 185, 80, 0.22);
+  color: var(--vscode-charts-green, #3fb950);
+  font-size: 9px;
+  line-height: 14px;
+  vertical-align: middle;
+}
+/* 整行轻微着色，长列表里也能一眼扫到。 */
+.sess-row.has-done {
+  background: rgba(63, 185, 80, 0.10);
+}
+.sess-row.has-done .s-title {
+  font-weight: 600;
+}

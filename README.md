@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.19.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.20.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.20.0**：**后台会话跑完时，切换按钮上给提示**。
+  - 多会话并行在 v1.18.0 就有了（A 跑着可以切到 B 再发），但缺了最关键的一环：A 在你看着 B 的时候跑完了 —— 你不点开菜单就永远不知道，可能一直干等，或者以为 A 被中断了。
+  - 现在：切换按钮右上角出现绿色数字红点（几个会话完成了），按钮本身加描边；菜单里对应那行整行浅绿、标题加粗，并标一个「完成」小标签。
+  - **「运行中」和「已完成」是两种视觉**：运行中是脉动圆点，已完成是绿色「完成」标签。混用会让用户以为还在跑。
+  - 切过去看 = 已读，标记立刻清掉（否则红点永远不消失）。只标「后台完成」，前台会话屏幕上已经出现结果，不重复提示。
 - **v1.19.3**：**字符安全审查：修掉会切断 emoji 的截断，拦掉坏路径**。
   - 审查发现的真 bug：`truncate` / `truncateMiddle` 用 `slice(0, n)` 按 UTF-16 码元切，切点落在 emoji 中间会留下孤立代理（`\uD83D`）。后果是界面上显示 `�`、写进文件就是坏字节、拼进 JSON 有些网关直接判非法编码。中文不会踩到（BMP 内占 1 码元），所以平时不显形 —— 典型的「偶发乱码」。
   - 修法：新增 `safeSliceEnd` / `safeSliceStart`，只在切点落在代理对下半区时退一格。`truncate` / `truncateMiddle` / 新增的 `clip` 全部走它。

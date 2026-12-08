@@ -52,6 +52,8 @@
   var lastPerm = { writeMode: false, planMode: 'off', shellConfirm: true };
   var flagSubtask = document.getElementById('flagSubtask');
   var sessionBtn = document.getElementById('sessionBtn');
+  /* v1.20.0：后台会话完成提示。数字表示"有几个会话跑完了还没看"。 */
+  var sessionBadge = document.getElementById('sessionBadge');
   var sessionMenu = document.getElementById('sessionMenu');
   var sessionItems = [];
   var panelBtn = document.getElementById('panelbtn');
@@ -1534,6 +1536,40 @@
     sessionBtn.setAttribute('aria-expanded', 'false');
   }
 
+  /* v1.20.0：把"几个后台会话已跑完"画到切换按钮上。
+   *
+   * 为什么要有：用户正在 B 会话里干活，A 会话在后台跑完了 —— 如果只在
+   * 菜单里标个点，用户不点开就永远不知道。所以提示必须出现在**按钮本身**，
+   * 那是他视线扫过的地方。
+   *
+   * items 用于拼 tooltip：点名是哪些会话完成了，比"有 2 个完成"更有用。 */
+  function updateSessionBadge(doneCount, items) {
+    if (!sessionBtn) { return; }
+    if (!sessionBadge) {
+      /* 老快照里没有这个节点（面板是拆开加载的），补一个。 */
+      sessionBadge = document.createElement('span');
+      sessionBadge.id = 'sessionBadge';
+      sessionBadge.className = 'sess-badge';
+      sessionBadge.hidden = true;
+      sessionBtn.appendChild(sessionBadge);
+    }
+    if (!doneCount) {
+      sessionBadge.hidden = true;
+      sessionBadge.textContent = '';
+      sessionBtn.classList.remove('has-done');
+      return;
+    }
+    var names = (items || []).filter(function (s) {
+      return s.unreadDone === true && s.id !== activeSessionId;
+    }).map(function (s) { return s.title || '新对话'; });
+
+    sessionBadge.textContent = doneCount > 9 ? '9+' : String(doneCount);
+    sessionBadge.hidden = false;
+    sessionBtn.classList.add('has-done');
+    sessionBtn.title = '切换 / 新建 / 删除对话（共 ' + (items || []).length + ' 个）' +
+      '\n有 ' + doneCount + ' 个对话已完成，你还没看：\n· ' + names.join('\n· ');
+  }
+
   function renderSessionList(items, activeId) {
     sessionItems = items || [];
     /* 对话被删掉后，它对应的屏幕快照也别留着了。 */
@@ -1545,6 +1581,18 @@
     if (sessionBtn) {
       sessionBtn.title = '切换 / 新建 / 删除对话（共 ' + sessionItems.length + ' 个）';
     }
+    /* v1.20.0：后台会话跑完时，在**切换按钮**上直接给提示 —— 用户正看着
+     * 当前对话，不点开菜单就看到"那边有结果了"。这是这次要求的重点。
+     *
+     * 数一下有几个未读完成的会话：
+     *   · 0 个 → 不显示标记；
+     *   · 1 个及以上 → 按钮右上角一个红点，带数字。
+     * 不只标点不标数：同时跑两三个会话时，"有 2 个完成了"比"有个红的"
+     * 有用得多。 */
+    var doneCount = sessionItems.filter(function (s) {
+      return s.unreadDone === true && s.id !== activeId;
+    }).length;
+    updateSessionBadge(doneCount, sessionItems);
     if (!sessionMenu) { return; }
     sessionMenu.textContent = '';
 
@@ -1575,7 +1623,11 @@
     sessionItems.forEach(function (s) {
       var isActive = s.id === activeId;
       var row = document.createElement('div');
-      row.className = isActive ? 'sess-row active' : 'sess-row';
+      /* v1.20.0：完成未读的会话整行高亮 —— 只靠一个小小的"完成"字，
+       * 在长列表里容易被略过。 */
+      var cls = isActive ? 'sess-row active' : 'sess-row';
+      if (s.unreadDone === true && !isActive) { cls += ' has-done'; }
+      row.className = cls;
 
       var item = document.createElement('button');
       item.type = 'button';
@@ -1604,6 +1656,16 @@
         runDot.textContent = '●';
         runDot.title = '这个对话正在运行';
         meta.appendChild(runDot);
+      }
+      /* v1.20.0：后台跑完还没看的，给一个明确的"完成"标记 ——
+       * 和"正在运行"的脉动点是两种状态，不能混用同一个符号：
+       * 用户看到 ● 会以为还在跑。 */
+      if (s.unreadDone === true && !isActive) {
+        var doneTag = document.createElement('span');
+        doneTag.className = 's-done';
+        doneTag.textContent = '完成';
+        doneTag.title = '这个对话刚刚跑完，你还没看过';
+        meta.appendChild(doneTag);
       }
       meta.appendChild(document.createTextNode(relTime(s.updatedAt)));
 
