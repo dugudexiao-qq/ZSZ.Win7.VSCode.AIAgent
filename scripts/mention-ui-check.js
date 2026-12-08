@@ -105,6 +105,14 @@ const documentStub = {
     return els[id];
   },
   createElement: function (tag) { const e = makeEl(''); e.tagName = String(tag || 'div').toUpperCase(); return e; },
+  /* v1.20.0：会话列表里用 createTextNode 拼"相对时间"，桩原先没有这个 API。
+   * 它的语义就是一个带 textContent 的纯文本节点，不需要子节点能力。 */
+  createTextNode: function (text) {
+    const e = makeEl('');
+    e.tagName = '#text';
+    e.textContent = String(text === undefined || text === null ? '' : text);
+    return e;
+  },
   addEventListener: function (type, fn) { (this._handlers[type] = this._handlers[type] || []).push(fn); },
   removeEventListener: function () {},
   body: makeEl('body'),
@@ -397,6 +405,96 @@ const ctxMem = {
       }
     }
 };
+
+check('a session finishing in the background shows up on the switch button (v1.20.0)', function () {
+  /* 场景：用户在 B 会话里干活，A 会话在后台跑完了。
+   * 要求是"切换对话的按钮处有明显提示" —— 所以断言要看按钮，不是只看菜单。 */
+  hostMessage({
+    type: 'sessions',
+    activeId: 'b',
+    count: 0,
+    items: [
+      { id: 'a', title: '改个函数', count: 12, updatedAt: Date.now(), active: false, running: false, unreadDone: true },
+      { id: 'b', title: '看日志', count: 3, updatedAt: Date.now(), active: true, running: false, unreadDone: false }
+    ]
+  });
+
+  const badge = els.sessionBadge;
+  assert.ok(badge, 'the switch button needs a badge node');
+  assert.strictEqual(badge.hidden, false, 'a finished background session must show a badge');
+  assert.strictEqual(badge.textContent, '1', 'the badge counts how many finished');
+  assert.ok(els.sessionBtn.classList.contains('has-done'), 'the button itself must be highlighted');
+  assert.ok(/改个函数/.test(els.sessionBtn.title), 'the tooltip must name which session finished');
+
+  /* 菜单里也要有"完成"标记，并整行高亮。 */
+  const rows = els.sessionMenu.children || [];
+  const doneRow = rows.filter(function (r) {
+    return /sess-row/.test(r.className || '') && /has-done/.test(r.className || '');
+  })[0];
+  assert.ok(doneRow, 'the finished session row must be highlighted');
+  assert.ok(/完成/.test(doneRow.textContent), 'it must say 完成 explicitly');
+
+  /* 两个都完成时应显示 2，而不是一个点。 */
+  hostMessage({
+    type: 'sessions',
+    activeId: 'b',
+    count: 0,
+    items: [
+      { id: 'a', title: '改个函数', count: 12, updatedAt: Date.now(), active: false, running: false, unreadDone: true },
+      { id: 'c', title: '跑测试', count: 8, updatedAt: Date.now(), active: false, running: false, unreadDone: true },
+      { id: 'b', title: '看日志', count: 3, updatedAt: Date.now(), active: true, running: false, unreadDone: false }
+    ]
+  });
+  assert.strictEqual(els.sessionBadge.textContent, '2', 'two finished sessions show 2');
+});
+
+check('the badge clears once the user switches to that session', function () {
+  /* 切过去 -> 宿主清掉 unreadDone -> 面板收到新列表 -> 红点消失。
+   * 红点不消失是最容易出的 bug：用户看过了还一直闪。 */
+  hostMessage({
+    type: 'sessions',
+    activeId: 'a',
+    count: 12,
+    items: [
+      { id: 'a', title: '改个函数', count: 12, updatedAt: Date.now(), active: true, running: false, unreadDone: false },
+      { id: 'b', title: '看日志', count: 3, updatedAt: Date.now(), active: false, running: false, unreadDone: false }
+    ]
+  });
+  assert.strictEqual(els.sessionBadge.hidden, true, 'no finished sessions -> badge hidden');
+  assert.ok(!els.sessionBtn.classList.contains('has-done'), 'and the highlight is gone');
+});
+
+check('a running session still shows the pulsing dot, not the done tag', function () {
+  /* 运行中和已完成是两种状态，符号不能混：用户看到"完成"会以为能去看结果了。 */
+  hostMessage({
+    type: 'sessions',
+    activeId: 'b',
+    count: 0,
+    items: [
+      { id: 'a', title: '还在跑', count: 5, updatedAt: Date.now(), active: false, running: true, unreadDone: false },
+      { id: 'b', title: '看日志', count: 3, updatedAt: Date.now(), active: true, running: false, unreadDone: false }
+    ]
+  });
+  const rows = (els.sessionMenu.children || []).filter(function (r) {
+    return /sess-row/.test(r.className || '');
+  });
+  const runRow = rows[0];
+  assert.ok(runRow, 'the running session row must exist');
+  /* 递归找 class：DOM 桩没有 querySelector，只能自己走一遍。 */
+  function hasClass(node, name) {
+    if (!node) { return false; }
+    if (String(node.className || '').split(/\s+/).indexOf(name) !== -1) { return true; }
+    const kids = node.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      if (hasClass(kids[i], name)) { return true; }
+    }
+    return false;
+  }
+  assert.ok(hasClass(runRow, 's-running'), 'a running session must use the pulse dot');
+  assert.ok(!hasClass(runRow, 's-done'), 'a running session must NOT be shown as done');
+  /* 运行中不该被算进"完成"数。 */
+  assert.strictEqual(els.sessionBadge.hidden, true, 'a running session is not a finished one');
+});
 
 check('the context panel shows who really occupies the window (v1.19.0)', function () {
   /* 一次真实的 usage：宿主已经把 systemPrompt + messages 拆好送过来。

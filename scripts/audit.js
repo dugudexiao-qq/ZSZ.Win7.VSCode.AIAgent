@@ -1215,6 +1215,35 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('a background session that finishes is announced on the switch button (v1.20.0)', function () {
+      const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+
+      /* ① 后端：结束一轮时，只有"后台会话"才置未读。前台会话屏幕上已经
+       *    出现结果了，再标未读是多余的。 */
+      assert.ok(/unreadDone: false/.test(cv), 'a session needs an unreadDone flag');
+      assert.ok(/if \(ctx\.sid !== this\._activeId\)/.test(cv),
+        'only a session that finished OUT of view should be flagged');
+      assert.ok(/unreadDone = true/.test(cv), 'finishing in the background must set the flag');
+
+      /* ② 切过去必须清标记，否则红点永远不消失 —— 这是最容易漏的一半。 */
+      assert.ok(/s\.unreadDone = false/.test(cv),
+        'switching to a session must clear its unread flag');
+
+      /* ③ 列表要把它带出去，前端才有东西可画。 */
+      assert.ok(/unreadDone: s\.unreadDone === true/.test(cv),
+        'the session list must expose unreadDone');
+
+      /* ④ 前端：提示要出现在"切换按钮"上，不只是菜单里。 */
+      assert.ok(/updateSessionBadge\(/.test(chat), 'the webview must update the switch button badge');
+      assert.ok(/sessionBtn\.classList\.add\('has-done'\)/.test(chat),
+        'the switch button itself must be highlighted');
+      /* 运行中与已完成必须是不同的符号，不能混用。 */
+      assert.ok(/\.s-running /.test(css) && /\.s-done /.test(css),
+        'running and done need visually distinct markers');
+    });
+
     await test('no text is cut in the middle of a surrogate pair (v1.19.3)', function () {
       /* 孤立代理是"偶发乱码"最典型的来源：切点落在 emoji 的两个码元之间，
        * 界面上渲染成 �，写进文件就是坏字节。

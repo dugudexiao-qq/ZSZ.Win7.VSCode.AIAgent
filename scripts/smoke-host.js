@@ -509,6 +509,38 @@ async function main() {
     console.log('  PASS  workspace rules are scoped by workspace and die with it');
   }
 
+  /* v1.20.0：后台会话跑完时，会话列表要能报出"完成未读"。
+   *
+   * 这是"两个对话并行 + 切回来"的核心：A 在跑、用户切到 B、A 在此期间结束，
+   * 此时 A 应当被标记为 unreadDone，切换按钮才有东西可提示。
+   * 用户一旦切过去看，标记必须清掉 —— 否则红点永远不消失。 */
+  {
+    registeredProvider.newSession();
+    const bId = registeredProvider._activeId;
+    /* 造一个后台会话 A：切走之后它就不在 active 上了。 */
+    registeredProvider.newSession();
+    const aId = registeredProvider._activeId;
+    registeredProvider.switchSession(bId);
+    assert.strictEqual(registeredProvider._activeId, bId, 'switching must move the active pointer');
+
+    /* 模拟 A 在后台跑完（_endTurn 是结束一轮的统一出口）。 */
+    const runA = registeredProvider._run(aId);
+    runA.cts = { token: {}, dispose: function () {} };
+    registeredProvider._endTurn({ sid: aId, run: runA, broadcast: false, released: false });
+
+    const items = registeredProvider._sessionItems();
+    const a = items.filter(function (s) { return s.id === aId; })[0];
+    const b = items.filter(function (s) { return s.id === bId; })[0];
+    assert.ok(a && a.unreadDone === true, 'a session finishing in the background must be flagged unread');
+    assert.ok(b && b.unreadDone === false, 'the session you are looking at must NOT be flagged');
+
+    /* 切过去 = 看过了，标记要消失。 */
+    registeredProvider.switchSession(aId);
+    const after = registeredProvider._sessionItems().filter(function (s) { return s.id === aId; })[0];
+    assert.strictEqual(after.unreadDone, false, 'switching to it must clear the unread flag');
+    console.log('  PASS  a session finishing in the background is flagged, and cleared when switched to');
+  }
+
   /* v1.11.16 regression: typing in the rules picker and hitting Enter used to be
    * a no-op (or worse, deleted whatever row the filter landed on). Enter must
    * now always mean "remember what I typed". */

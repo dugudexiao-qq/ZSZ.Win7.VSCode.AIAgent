@@ -111,7 +111,11 @@ class ChatViewProvider {
       id: 's' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36),
       title: '新对话',
       updatedAt: Date.now(),
-      history: []
+      history: [],
+      /* v1.20.0：后台跑完但用户还没切过来看。
+       * 用户在 B 会话里忙着，A 会话跑完了 —— 不提示的话他不会知道，
+       * 可能一直等，或者以为 A 被中断了。切到 A 就清掉（看过了）。 */
+      unreadDone: false
     };
   }
 
@@ -184,6 +188,9 @@ class ChatViewProvider {
     if (!s || s.id === this._activeId) { return; }
     this._activeId = s.id;
     this._history = s.history;
+    /* v1.20.0：用户切过来了 = 看过了，清掉未读提示。
+     * 这一步必须在 _publishSessions 之前做，否则面板还会闪一下红点。 */
+    s.unreadDone = false;
     this._attachments = [];
     this._lastAnswer = '';
     /* 切回来时把"这个会话是否在跑"同步给面板：它可能在后台跑了很久。 */
@@ -483,6 +490,9 @@ class ChatViewProvider {
         '<span class="sess-wrap">' +
           '<button id="sessionBtn" class="sess-btn" type="button" aria-haspopup="listbox" aria-expanded="false" title="切换 / 新建 / 删除对话">' +
             '<span class="sess-label">切换对话</span><span class="sess-caret" aria-hidden="true">▾</span>' +
+            /* v1.20.0：后台会话跑完时在这里出数字红点。默认隐藏，
+             * 由 updateSessionBadge 按未读数量开关。 */
+            '<span id="sessionBadge" class="sess-badge" hidden></span>' +
           '</button>' +
           '<div id="sessionMenu" class="sess-menu" role="listbox" aria-label="对话列表" hidden></div>' +
         '</span></div>\n' +
@@ -1476,6 +1486,21 @@ class ChatViewProvider {
     ctx.run.liveExtra = 0;
     ctx.run.liveReply = 0;
     ctx.run.liveText = '';
+
+    /* v1.20.0：后台会话跑完了，但用户此刻正在看别的会话 —— 标一个未读，
+     * 让切换按钮上出现提示。不提示的话他不会知道，可能一直干等，或者
+     * 以为那轮被中断了。
+     *
+     * 只标"后台完成"，不标"前台完成"：用户就看着这个会话，屏幕上已经
+     * 出现了结果，再弹个未读标记反而多余。
+     *
+     * 注意判断用的是 _activeId 的**此刻**值，不是发起时的值 —— 用户
+     * 可能在 A 发起、切到 B、A 在 B 期间结束，这才是要提示的情况。 */
+    if (ctx.sid !== this._activeId) {
+      const done = this._findSession(ctx.sid);
+      if (done) { done.unreadDone = true; }
+    }
+
     // The webview starts the next queued item on 'done', so clear the host
     // guard first to avoid a fast round-trip being rejected as "busy".
     this._emitTurn(ctx.sid, ctx.broadcast, { type: 'done' }, false);
@@ -1715,7 +1740,10 @@ class ChatViewProvider {
         count: s.history.length,
         updatedAt: s.updatedAt,
         active: s.id === active,
-        running: self.isSessionBusy(s.id)
+        running: self.isSessionBusy(s.id),
+        /* v1.20.0：后台跑完、用户还没看过。
+         * 与 running 互斥：跑完就不再 running，改成"完成未读"。 */
+        unreadDone: s.unreadDone === true
       };
     });
   }
