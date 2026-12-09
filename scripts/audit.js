@@ -1215,6 +1215,37 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('sessions are partitioned per workspace, never shared between windows (v1.20.1)', function () {
+      const rt = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+
+      /* 两个 VS Code 窗口是独立扩展宿主，但 globalState 按扩展存、不按窗口。
+       * 只要会话键不带工作区标识，A 窗口就能看到 B 窗口的对话。 */
+      assert.ok(/WORKSPACE_ZONE_PREFIX/.test(rt), 'session keys must carry a workspace zone prefix');
+      assert.ok(/function currentZone\(/.test(rt), 'there must be a single place that computes the zone');
+
+      /* 写入必须落到本区。用正则确认 update 调用带的是 keys.itemPrefix / keys.index，
+       * 而不是写死的全局键名。 */
+      assert.ok(/globalState\.update\(keys\.itemPrefix/.test(rt),
+        'session items must be written under the zone prefix');
+      assert.ok(/globalState\.update\(keys\.index/.test(rt),
+        'the session index must be written under the zone prefix');
+
+      /* 指纹缓存要按区分，否则切区后会把别区的指纹当自己的。 */
+      assert.ok(/keys\.zone \+ '\\u0000' \+ id/.test(rt),
+        'the fingerprint cache must be namespaced by zone');
+
+      /* 指纹实现必须复用已有那一个：两套 hash 迟早会偏离，
+       * 那时"规则"和"会话"会分到不同的区。 */
+      assert.strictEqual((rt.match(/function workspaceKeyRoot\(/g) || []).length, 1,
+        'there must be exactly ONE workspace fingerprint function');
+      assert.ok(/workspaceKeyRoot\(\)/.test(rt.slice(rt.indexOf('function currentZone'))),
+        'currentZone must reuse workspaceKeyRoot, not compute its own hash');
+
+      /* 升级兼容：新键为空时要能读到旧的全局数据，否则用户历史全丢。 */
+      assert.ok(/adopting legacy global sessions/.test(rt),
+        'the first run after upgrade must adopt the legacy global sessions');
+    });
+
     await test('a background session that finishes is announced on the switch button (v1.20.0)', function () {
       const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
       const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
