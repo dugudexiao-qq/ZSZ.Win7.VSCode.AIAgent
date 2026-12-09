@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.20.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.20.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.20.1**：**会话按工作区隔离，两个窗口不再串内容**。
+  - 问题：`globalState` 是「按扩展存」的，不按窗口。同时开两个 VS Code 窗口、各开一个工作区时，两边读的是**同一个** `win7Agent.sessionIndex` —— A 窗口能看到 B 窗口的对话，B 一保存又把 A 的覆盖掉。
+  - 修法：会话键加上工作区分区前缀 `win7Agent.zone.<指纹>.*`。指纹**复用**已有的 `workspaceKeyRoot()`（已做路径归一化：反斜杠转正斜杠、统一小写），不再另写一套 hash —— 两套实现迟早会偏离，那时「规则」和「会话」会分到不同的区，排查起来极其痛苦。
+  - 分区规则：有工作区 → `ws<指纹>`；没开工作区（单文件窗口）→ `nofolder`，单独一区。
+  - **升级不丢历史**：新键为空时退回读旧的全局键，把原有对话接过来。只在「本区还没存过东西」时生效，之后各写各的。
+  - 指纹缓存也按区分命名（`zone\0id`），否则切区后会把别区的指纹当自己的，导致该写的没写、该删的删错。
+  - 顺带确认：apiKey / 长期规则 / 经验记忆 / 配置档**本来就该**跨工作区共享（同一台机器、同一套偏好）；项目规则、工作区规则此前已按工作区隔离。
 - **v1.20.0**：**后台会话跑完时，切换按钮上给提示**。
   - 多会话并行在 v1.18.0 就有了（A 跑着可以切到 B 再发），但缺了最关键的一环：A 在你看着 B 的时候跑完了 —— 你不点开菜单就永远不知道，可能一直干等，或者以为 A 被中断了。
   - 现在：切换按钮右上角出现绿色数字红点（几个会话完成了），按钮本身加描边；菜单里对应那行整行浅绿、标题加粗，并标一个「完成」小标签。

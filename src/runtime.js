@@ -439,19 +439,35 @@ function normalizeSessions(raw) {
  * 保存时自然转成新格式（saveSessions 只写变了的项，旧键会留着但不再更新）。 */
 function getSessions() {
   if (!ctx) { return { activeId: '', items: [] }; }
+  const keys = zoneKeys();
   try {
-    const index = ctx.globalState.get(SESSION_INDEX_KEY, null);
+    /* v1.20.1：先读本工作区的分区键。 */
+    const index = ctx.globalState.get(keys.index, null);
     if (index && Array.isArray(index.order) && index.order.length) {
       const items = [];
       index.order.forEach(function (id) {
-        const item = ctx.globalState.get(SESSION_ITEM_PREFIX + id, null);
+        const item = ctx.globalState.get(keys.itemPrefix + id, null);
         if (item && item.id) { items.push(item); }
       });
       if (items.length) {
         return normalizeSessions({ activeId: index.activeId || items[0].id, items: items });
       }
     }
-    return normalizeSessions(ctx.globalState.get(SESSIONS_KEY, null));
+    /* 本区还是空的：可能是第一次升级。退回全局旧键把历史接过来 ——
+     * 只在读的时候回退，不立刻写，等用户下次存自然落到本区。 */
+    const legacyIndex = ctx.globalState.get(SESSION_INDEX_KEY, null);
+    if (legacyIndex && Array.isArray(legacyIndex.order) && legacyIndex.order.length) {
+      const items = [];
+      legacyIndex.order.forEach(function (id) {
+        const item = ctx.globalState.get(SESSION_ITEM_PREFIX + id, null);
+        if (item && item.id) { items.push(item); }
+      });
+      if (items.length) {
+        log('adopting legacy global sessions into workspace zone ' + keys.zone);
+        return normalizeSessions({ activeId: legacyIndex.activeId || items[0].id, items: items });
+      }
+    }
+    return normalizeSessions(ctx.globalState.get(keys.legacyGlobal, null));
   } catch (e) {
     log('globalState unavailable, sessions are kept in memory only: ' + e.message);
     return { activeId: '', items: [] };
@@ -474,6 +490,49 @@ function getSessions() {
 const SESSION_INDEX_KEY = 'win7Agent.sessionIndex';
 const SESSION_ITEM_PREFIX = 'win7Agent.session.';
 
+/* ---- v1.20.1：会话按工作区分区 ----
+ *
+ * 为什么必须分：globalState 是"按扩展存的"，不按窗口。同时开两个 VS Code
+ * 窗口、各开一个工作区时，两边读的是**同一个** win7Agent.sessionIndex ——
+ * 于是 A 窗口能看到 B 窗口的对话，B 一保存又把 A 的覆盖掉。
+ *
+ * 分法：复用 workspaceKeyRoot() 算出的工作区指纹（它已经做了路径归一化：
+ * 反斜杠转正斜杠、统一小写），拼进键名。**不再另写一套 hash** —— 两套
+ * 指纹实现迟早会偏离，那时"规则"和"会话"会分到不同的区，排查起来极其痛苦。
+ *
+ *   · 有工作区 → ws<指纹>
+ *   · 没开工作区（单文件窗口）→ 'nofolder'，单独一区
+ *
+ * 兼容：第一次升级时新键是空的，会退回去读旧的全局键（见 getSessions）——
+ * 把原有对话接过来，不让用户丢掉历史。这条回退只在"本区还没存过东西"时
+ * 生效，之后各写各的。 */
+const WORKSPACE_ZONE_PREFIX = 'win7Agent.zone.';
+
+/* 当前区。每次现算而不缓存：用户可能在同一个窗口里切换/添加文件夹
+ * （VS Code 会复用窗口），缓存了就会写到旧区去。 */
+function currentZone() {
+  let root = '';
+  try {
+    root = workspaceKeyRoot();
+  } catch (e) {
+    root = '';
+  }
+  /* 没有文件夹时 workspaceKeyRoot 返回空串：给一个不会与任何真实指纹
+   * 撞车的固定值（纯数字指纹里不会有字母）。 */
+  return root ? 'ws' + root : 'nofolder';
+}
+
+function zoneKeys() {
+  const z = currentZone();
+  return {
+    zone: z,
+    index: WORKSPACE_ZONE_PREFIX + z + '.index',
+    itemPrefix: WORKSPACE_ZONE_PREFIX + z + '.session.',
+    /** 旧格式一整块（v1.15.9 之前的全局键），只在迁移时读。 */
+    legacyGlobal: SESSIONS_KEY
+  };
+}
+
 /* 上一次写出去的内容指纹：用来判断"这条到底变了没有"。
  * 只存字符串长度 + 首尾片段，不做全量 hash（那本身也要遍历一遍大字符串）。 */
 const sessionFingerprints = new Map();
@@ -495,27 +554,35 @@ function sessionFingerprint(item) {
 async function writeSessionsNow(state) {
   if (!ctx) { return false; }
   const norm = normalizeSessions(state);
+  const keys = zoneKeys();
+  /* v1.20.1：指纹按"区 + 会话 id"记。
+   * 只按 id 记的话，两个区里恰好同名（id 时间戳撞上）或者切区之后
+   * 会把另一个区的指纹当成本区的，导致该写的没写、不该删的删了。 */
+  const fpKey = function (id) { return keys.zone + '\u0000' + id; };
   try {
     let wrote = 0;
     for (const item of norm.items) {
       const fp = sessionFingerprint(item);
-      if (sessionFingerprints.get(item.id) === fp) { continue; }
-      await ctx.globalState.update(SESSION_ITEM_PREFIX + item.id, item);
-      sessionFingerprints.set(item.id, fp);
+      if (sessionFingerprints.get(fpKey(item.id)) === fp) { continue; }
+      await ctx.globalState.update(keys.itemPrefix + item.id, item);
+      sessionFingerprints.set(fpKey(item.id), fp);
       wrote += 1;
     }
-    /* 清理已经不在清单里的旧会话键（超上限被挤掉的）。 */
+    /* 清理已经不在清单里的旧会话键（超上限被挤掉的）。只清本区的。 */
     const alive = new Set(norm.items.map(function (x) { return x.id; }));
-    for (const id of Array.from(sessionFingerprints.keys())) {
+    const zoneHead = keys.zone + '\u0000';
+    for (const key of Array.from(sessionFingerprints.keys())) {
+      if (key.indexOf(zoneHead) !== 0) { continue; }
+      const id = key.slice(zoneHead.length);
       if (alive.has(id)) { continue; }
-      try { await ctx.globalState.update(SESSION_ITEM_PREFIX + id, undefined); } catch (e) { /* 忽略 */ }
-      sessionFingerprints.delete(id);
+      try { await ctx.globalState.update(keys.itemPrefix + id, undefined); } catch (e) { /* 忽略 */ }
+      sessionFingerprints.delete(key);
     }
-    await ctx.globalState.update(SESSION_INDEX_KEY, {
+    await ctx.globalState.update(keys.index, {
       activeId: norm.activeId,
       order: norm.items.map(function (x) { return x.id; })
     });
-    if (wrote) { log('sessions written: ' + wrote + ' changed of ' + norm.items.length); }
+    if (wrote) { log('sessions written: ' + wrote + ' changed of ' + norm.items.length + ' (zone ' + keys.zone + ')'); }
     return true;
   } catch (e) {
     log('globalState.update failed, sessions kept in memory only: ' + e.message);
@@ -947,6 +1014,8 @@ module.exports = {
   clearLessons,
   getSessions,
   saveSessions,
+  /* v1.20.1：暴露给测试，用来验证两个工作区算出的分区互不相同。 */
+  currentZone,
   flushSessions,
   getSchedules,
   saveSchedules,

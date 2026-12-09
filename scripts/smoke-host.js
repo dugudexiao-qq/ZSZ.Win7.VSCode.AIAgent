@@ -541,6 +541,76 @@ async function main() {
     console.log('  PASS  a session finishing in the background is flagged, and cleared when switched to');
   }
 
+  /* v1.20.1：两个 VS Code 窗口开不同工作区时，会话不能互相串。
+   *
+   * 这不是"两个 webview 在同一个进程里"的问题 —— 那是两个独立的扩展宿主，
+   * 但 globalState 是按扩展存的、不按窗口。所以只要存储键不分工作区，
+   * A 窗口就能看到 B 窗口的对话。
+   *
+   * 这里验证的是分区本身：不同工作区算出的区不同，同一工作区稳定。
+   * （路径大小写、斜杠方向不同也要算同一个区 —— Windows 上这是常态。） */
+  {
+    const saved = vscodeStub.workspace.workspaceFolders;
+
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'C:/proj/a' } }];
+    const zoneA = runtime.currentZone();
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'C:/proj/b' } }];
+    const zoneB = runtime.currentZone();
+    assert.notStrictEqual(zoneA, zoneB, 'two different workspaces must map to different zones');
+
+    /* 同一路径换个写法：大小写、反斜杠，必须还是同一个区。 */
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'c:\\PROJ\\A' } }];
+    assert.strictEqual(runtime.currentZone(), zoneA,
+      'the same folder written differently must land in the same zone');
+
+    /* 没有工作区（单文件窗口）也不该和任何真实工作区撞。 */
+    vscodeStub.workspace.workspaceFolders = undefined;
+    const zoneNone = runtime.currentZone();
+    assert.strictEqual(zoneNone, 'nofolder');
+    assert.notStrictEqual(zoneNone, zoneA);
+
+    vscodeStub.workspace.workspaceFolders = saved;
+    console.log('  PASS  sessions are partitioned per workspace, so two windows never share them');
+  }
+
+  /* v1.20.1：分区不只是"键名不同"，要能证明两个区各读各的。
+   *
+   * 模拟用户的实际场景：工作区 A 里聊了几句并保存 → 换到工作区 B →
+   * B 看到的必须是空的（不是 A 的对话）→ B 里聊自己的并保存 →
+   * 切回 A，A 的对话还在，且没被 B 污染。 */
+  {
+    const saved = vscodeStub.workspace.workspaceFolders;
+
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'C:/proj/alpha' } }];
+    const zoneAlpha = runtime.currentZone();
+    runtime.saveSessions({ activeId: 'sa', items: [{ id: 'sa', title: 'A 的对话', updatedAt: 1, history: [{ role: 'user', content: 'A 里说的话' }] }] });
+    runtime.flushSessions();
+    await new Promise(function (r) { setTimeout(r, 350); });
+
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'C:/proj/beta' } }];
+    const zoneBeta = runtime.currentZone();
+    assert.notStrictEqual(zoneAlpha, zoneBeta, 'sanity: the two workspaces differ');
+    const inBeta = runtime.getSessions();
+    /* B 区里绝不能出现 A 的会话。允许它是空的，但不许含有 'sa'。 */
+    assert.ok(!inBeta.items.some(function (s) { return s.id === 'sa'; }),
+      'workspace B must not see workspace A sessions');
+
+    runtime.saveSessions({ activeId: 'sb', items: [{ id: 'sb', title: 'B 的对话', updatedAt: 2, history: [{ role: 'user', content: 'B 里说的话' }] }] });
+    runtime.flushSessions();
+    await new Promise(function (r) { setTimeout(r, 350); });
+
+    /* 切回 A：A 的对话必须完好，且不能混进 B 的。 */
+    vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: 'C:/proj/alpha' } }];
+    const backInA = runtime.getSessions();
+    assert.ok(backInA.items.some(function (s) { return s.id === 'sa'; }),
+      'switching back must still find A sessions');
+    assert.ok(!backInA.items.some(function (s) { return s.id === 'sb'; }),
+      'A must never see B sessions');
+
+    vscodeStub.workspace.workspaceFolders = saved;
+    console.log('  PASS  two workspaces read and write their own sessions, never each other');
+  }
+
   /* v1.11.16 regression: typing in the rules picker and hitting Enter used to be
    * a no-op (or worse, deleted whatever row the filter landed on). Enter must
    * now always mean "remember what I typed". */
@@ -734,13 +804,22 @@ async function main() {
   /* v1.15.9 起保存有 200ms 合并窗口，等够再断言。 */
   await new Promise(function (r) { setTimeout(r, 350); });
   /* v1.15.9：会话不再整块写一个键，改成「索引 + 每会话一项」，
-   * 而且只写变了的那几个。这里验证新格式确实落地了。 */
-  const sessIndex = globalStore['win7Agent.sessionIndex'];
+   * 而且只写变了的那几个。这里验证新格式确实落地了。
+   *
+   * v1.20.1：键名带上工作区分区前缀，所以不能写死 'win7Agent.sessionIndex'。
+   * 用当前区去拼，同时也顺带验证了"写到了本区、没写到全局"。 */
+  const zone = runtime.currentZone();
+  const zoneIndexKey = 'win7Agent.zone.' + zone + '.index';
+  const sessIndex = globalStore[zoneIndexKey];
   assert.ok(sessIndex && Array.isArray(sessIndex.order) && sessIndex.order.length,
-    'the session index must be persisted: ' + JSON.stringify(Object.keys(globalStore).filter(function (k) { return k.indexOf('win7Agent.session') !== -1; })));
+    'the session index must be persisted under the workspace zone: ' +
+    JSON.stringify(Object.keys(globalStore).filter(function (k) { return k.indexOf('win7Agent.zone.') !== -1; })));
+  /* 全局旧键不该再被写：写它就等于又让两个窗口共享了。 */
+  assert.ok(!globalStore['win7Agent.sessionIndex'],
+    'writes must not go to the shared global key any more');
   /* 增量语义：内容没变的会话不该被重写。用一个写入计数器验证，
    * 这是"减少 IO"这个改动的核心，不能只靠代码看起来对。 */
-  const wkey = 'win7Agent.session.' + sessIndex.order[0];
+  const wkey = 'win7Agent.zone.' + zone + '.session.' + sessIndex.order[0];
   const beforeItem = globalStore[wkey];
   await new Promise(function (r) { setTimeout(r, 300); });
   registeredProvider._saveSessions();
@@ -749,7 +828,7 @@ async function main() {
     'an unchanged session object must not be re-written (that was the whole point of the change)');
 
   const sessFirstId = sessIndex.order[0];
-  const sessFirstItem = globalStore['win7Agent.session.' + sessFirstId];
+  const sessFirstItem = globalStore['win7Agent.zone.' + zone + '.session.' + sessFirstId];
   assert.ok(sessFirstItem && sessFirstItem.id === sessFirstId, 'each session must be stored under its own key');
   assert.ok(Array.isArray(sessFirstItem.history), 'the per-session record must carry the history');
   assert.strictEqual(globalStore['win7Agent.sessions'], undefined,
