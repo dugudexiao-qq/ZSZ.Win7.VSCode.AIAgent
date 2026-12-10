@@ -22,6 +22,7 @@ const schedulerLib = require('./src/scheduler');
 const updateCheck = require('./src/updateCheck');
 const networkEnv = require('./src/networkEnv');
 const modelWindow = require('./src/modelWindow');
+const pathUtils = require('./src/pathUtils');
 
 const APP = manifest.displayName;
 /* 已经提醒过的「模型 + 预算」组合，避免重复打扰。 */
@@ -472,7 +473,7 @@ function activate(context) {
         label: (job.enabled === false ? '$(circle-slash) ' : '$(clock) ') + schedulerLib.describeAt(job.at, now) +
           ' · ' + schedulerLib.shortText(job.text, 26),
         description: schedulerLib.describe(job, now),
-        detail: job.text.slice(0, 200),
+        detail: pathUtils.clip(job.text, 200),
         jobId: job.id
       };
     });

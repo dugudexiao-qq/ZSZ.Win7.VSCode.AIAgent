@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.1**：**全面代码审查后的三处修复**。
+  - **用量上报不再被异常顶掉**：`reportUsage` 的 catch 里引用了从未 require 的 `runtime`，一旦上下文分解抛错，catch 自己先抛 `ReferenceError`，把原始异常吞掉、用量上报中断。改用 Node 内置的 `console` 记日志。
+  - **SSE 末尾事件不再丢**：`flush()` 原来只认"剩余内容以 `data:` 开头"，末尾事件若带 `event:`/`id:` 行或没写空行收尾，整条被丢弃（思考流最后一帧凭空消失）。改成 `push`/`flush` 共用同一套 data 行提取。
+  - **数字实体解码修正**：导入文档时 `&#x1F600;` 这类增补平面字符被 `fromCharCode` 截成乱码，改用 `fromCodePoint`，并挡住越界/代理区码位，畸形实体不会抛断整篇导入。
+  - **裸截断收口**：会话标题、任务详情、出错摘要等用户可见文本的 `slice(0, N)` 统一走安全截断，不再切出半个 emoji。
+  - 审查同时**证伪了旧的"BOM 会丢"记录**：实测快照读入 `\uFEFF` 会保留、回写字节仍是 `ef bb bf`，那条已知问题不成立，已从下表移除。
+  - 四套测试补断言锁住以上修复：selftest 100 / audit 137 / UI 61 / smoke 全绿。
 - **v1.21.0**：**队列支持单条暂停；托管模式出错不再终止队列**。
   - **单条暂停**：每条待发送消息带自己的「暂停 / 继续」。以前只有全局开关，排了五条想跳过中间一条，只能整队停掉再做减法。
   - `pumpQueue` 改成「找第一条没被单独暂停的」而不是「取队首」—— 取队首的话，队首一暂停整个队列就卡住。全部暂停时直接返回，不空转。
@@ -237,7 +244,6 @@ feed 的内容很宽松，认这三种形态之一即可：
 **已知未改（记录在案）**
 | 项 | 说明 |
 | --- | --- |
-| 写文件丢 BOM | `writeFileSync(..., utf8)` 会去掉原文件的 BOM。若原文件带 BOM 且被记事本/旧 PowerShell 打开，中文可能显示为乱码。属既有行为，改动需同时处理读取侧，未纳入本版 |
 | token 估算 | 按 1.6 字符/token 粗估，只用于显示，不参与裁剪 |
 - **v1.19.2**：**拆分超长函数，行为零变化**。
   - `_handleSend` **196 → 11 行**（拆成 `_beginTurn` / `_runTurnBody` / `_reportTurnFailure` / `_releaseTurn` / `_endTurn`，最长 94 行）。原来"占槽、读密钥、压缩、跑模型、收尾"五件事挤在一起，改一处不相关的逻辑也得通读全文。

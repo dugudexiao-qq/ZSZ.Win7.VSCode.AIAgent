@@ -14,6 +14,7 @@ const schedulerLib = require('./scheduler');
 const vision = require('./vision');
 /* v1.19.0：上下文用量分解（token 换算 + 分类归因）。 */
 const contextBreakdown = require('./contextBreakdown');
+const pathUtils = require('./pathUtils');
 
 const EXT_ID = manifest.publisher + '.' + manifest.name;
 
@@ -238,7 +239,7 @@ class ChatViewProvider {
     const s = this._findSession(sid || this._activeId);
     if (!s) { return; }
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
-    if (clean && (!s.title || s.title === '新对话')) { s.title = clean.slice(0, 28); }
+    if (clean && (!s.title || s.title === '新对话')) { s.title = pathUtils.clip(clean, 28); }
     s.updatedAt = Date.now();
     this._saveSessions();
     /* 标题变了要通知列表，否则后台会话跑完标题不刷新。 */

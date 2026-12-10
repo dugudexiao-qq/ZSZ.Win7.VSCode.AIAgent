@@ -7,6 +7,7 @@ const { normalizeRules, normalizeConstraints, sanitizeRule, compileSystemPrompt,
 const lessonsLib = require('./lessons');
 const profilesLib = require('./profiles');
 const scheduler = require('./scheduler');
+const pathUtils = require('./pathUtils');
 
 const SECRET_KEY = 'win7Agent.apiKey';
 const MEMORY_RULES_KEY = 'win7Agent.memoryRules';
@@ -423,7 +424,7 @@ function normalizeSessions(raw) {
     const history = Array.isArray(s.history) ? trimHistory(s.history.filter(function (m) {
       return m && typeof m === 'object' && typeof m.role === 'string' && typeof m.content === 'string';
     })) : [];
-    const title = String(s.title || '').slice(0, 40);
+    const title = pathUtils.clip(s.title, 40);
     items.push({
       id: String(s.id),
       title: title || '新对话',

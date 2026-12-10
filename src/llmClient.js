@@ -23,6 +23,20 @@ function CancelledError() {
   return err;
 }
 
+/* v1.21.1：抽出统一的 data 行收集逻辑，push 与 flush 共用。
+ * 旧 flush 只看"剩余 buffer 是否以 data: 开头"，末尾事件如果前面带
+ * event:/id: 行（SSE 规范允许），或没有 \n\n 收尾，就会被整条吞掉。 */
+function collectSseData(block) {
+  const parts = [];
+  String(block).split('\n').forEach(function (line) {
+    if (line.indexOf('data:') !== 0) { return; }
+    let value = line.slice(5);
+    if (value.charAt(0) === ' ') { value = value.slice(1); }
+    parts.push(value);
+  });
+  return parts;
+}
+
 function createSseDecoder() {
   let buffer = '';
   return {
@@ -33,27 +47,16 @@ function createSseDecoder() {
       while (idx !== -1) {
         const block = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
-        const parts = [];
-        block.split('\n').forEach(function (line) {
-          if (line.indexOf('data:') !== 0) { return; }
-          let value = line.slice(5);
-          if (value.charAt(0) === ' ') { value = value.slice(1); }
-          parts.push(value);
-        });
+        const parts = collectSseData(block);
         if (parts.length) { events.push(parts.join('\n')); }
         idx = buffer.indexOf('\n\n');
       }
       return events;
     },
     flush: function () {
-      const rest = buffer.trim();
+      const parts = collectSseData(buffer.trim());
       buffer = '';
-      if (rest.indexOf('data:') === 0) {
-        let value = rest.slice(5);
-        if (value.charAt(0) === ' ') { value = value.slice(1); }
-        return [value];
-      }
-      return [];
+      return parts.length ? [parts.join('\n')] : [];
     }
   };
 }

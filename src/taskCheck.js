@@ -16,6 +16,9 @@
  * 纯函数、零依赖、不 require('vscode')，可单独单测。
  */
 
+/* v1.21.1：pathUtils 只依赖 Node 内置 path，不破坏本模块的零外部依赖/可单测性。 */
+const pathUtils = require('./pathUtils');
+
 /* 模型自称完成的说法。命中且同一句里没有否定/失败词，才认为它在"声称完成"。 */
 var CLAIM_WORDS = [
   '已完成', '已经完成', '完成了', '做好了', '搞定了', '搞定',
@@ -114,7 +117,7 @@ function normalizeTools(tools) {
       tool: String(t.tool),
       status: t.status === 'ok' || t.status === 'blocked' ? t.status : (t.status === 'failed' ? 'failed' : 'ok'),
       path: t.path ? String(t.path) : '',
-      error: t.error ? String(t.error).slice(0, 160) : ''
+      error: t.error ? pathUtils.clip(t.error, 160) : ''
     };
   });
 }
@@ -217,7 +220,7 @@ function evaluate(input) {
         evidence, context);
     }
     return mk('error', 'fail', '本轮出错，不能算完成',
-      '出错信息：' + errText.slice(0, 300), evidence, context);
+      '出错信息：' + pathUtils.clip(errText, 300), evidence, context);
   }
 
   /* 2. 没有动作意图：纯问答，不打卡片。 */

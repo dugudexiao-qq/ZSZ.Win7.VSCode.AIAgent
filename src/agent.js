@@ -1179,7 +1179,10 @@ async function runAgent(params) {
         messages: convo.slice(1)   // 第一条就是 systemPrompt，别重复计
       });
     } catch (e) {
-      if (runtime.log) { runtime.log('context breakdown skipped: ' + (e && e.message)); }
+      /* v1.21.1：这里原先引用了未 require 的 runtime，breakdown 一抛错就会
+       * 在 catch 里再抛 ReferenceError，顶掉原始异常并中断用量上报。
+       * console 是 Node 全局，一定可用。 */
+      console.log('context breakdown skipped: ' + (e && e.message));
       breakdown = null;
     }
     emit({

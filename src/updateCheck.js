@@ -19,6 +19,8 @@
  * 客户端可注入，方便离线自测（不联网也能覆盖全部判断）。
  */
 
+const pathUtils = require('./pathUtils');
+
 const DEFAULT_REPO = 'dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent';
 /* 一天查一次就够：版本不会一分钟一变，而每次启动都请求会拖慢冷启动，
  * 内网代理下还可能卡住。手动「检查更新」不受这个节流限制。 */
@@ -261,7 +263,7 @@ async function checkLatest(input, opts) {
   let json;
   try { json = JSON.parse(body); }
   catch (e) {
-    return { ok: false, error: '更新源返回的不是 JSON（开头是：' + String(body || '').slice(0, 60) + '）', target: target };
+    return { ok: false, error: '更新源返回的不是 JSON（开头是：' + pathUtils.clip(body, 60) + '）', target: target };
   }
   const release = extractRelease(json);
   if (!release) {
