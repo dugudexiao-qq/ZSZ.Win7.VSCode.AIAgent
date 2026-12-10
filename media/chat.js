@@ -2327,9 +2327,41 @@
   var pasteSeenAt = 0;
   inputEl.addEventListener('paste', function (e) {
     pasteSeenAt = Date.now();
-    /* v1.17.0：先看剪贴板里有没有图片（截图工具复制出来的都是这种）。
-     * 有图就只发图，不要再把同时带的文件名文本也插进去 —— 那会变成
-     * "image.png" 一行没用的文字。 */
+
+    /* v1.20.2：先取文本，再决定要不要当图片。
+     *
+     * 原来的顺序是先找 image 文件、有就直接发图并 return —— 这对"截图粘贴"
+     * 是对的，但对 **Excel / Word / 网页表格** 是错的：从 Excel 复制一片
+     * 单元格时，剪贴板里同时有三份数据：
+     *     text/html  —— 表格结构
+     *     text/plain —— 制表符分隔的纯文本  ← 我们真正想要的
+     *     image/png  —— Excel 附带的"截图版"，给不支持富文本的程序用
+     * 旧逻辑看到 image/png 就把前两份扔了，用户粘进来一张图，内容没法改、
+     * 没法让模型逐行分析 —— 明显不是他想要的。
+     *
+     * 现在的判断：
+     *   · 有非空文本 → 一律按文本插入，图片忽略；
+     *   · 没有任何文本（纯截图/纯图片文件）→ 才走图片那条路。
+     * 也就是说「要不要当图片」由"有没有文本"决定，而不是"有没有图片"。 */
+    var text = '';
+    try {
+      text = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+    } catch (err) { text = ''; }
+
+    /* 例外：在资源管理器里复制"一个图片文件"时，剪贴板也会带一行文本，
+     * 但那只是文件名（image.png）—— 把它当文本插进去是噪音，用户要的是图。
+     * 判据很窄：整段文本就是一个图片文件名的形态（单行、有图片后缀、
+     * 不含换行和制表符）。Excel 的表格复制带的是制表符/换行，走不到这里。 */
+    var looksLikeImageName = /^\s*[^\r\n\t]{1,200}\.(png|jpe?g|gif|bmp|webp)\s*$/i.test(text);
+
+    if (text && !looksLikeImageName) {
+      if (e.preventDefault) { e.preventDefault(); }
+      insertTextAtCaret(text);
+      return;
+    }
+
+    /* 到这里说明没有可用文本：可能是截图，也可能是复制了一个图片文件。
+     * 取出来交给宿主存成附件。 */
     var imgFiles = [];
     try {
       var items = (e.clipboardData && e.clipboardData.items) || [];
@@ -2345,10 +2377,7 @@
       imgFiles.forEach(readPastedImage);
       return;
     }
-    var text = '';
-    try { text = (e.clipboardData || window.clipboardData).getData('text/plain') || ''; } catch (err) { /* 留空 */ }
-    if (e.preventDefault) { e.preventDefault(); }
-    if (text) { insertTextAtCaret(text); }
+    /* 既没文本也没图片：让浏览器按默认行为处理（例如粘贴普通文件路径）。 */
   });
 
   /* 把粘贴进来的 File 读成 base64 交给宿主。webview 里拿不到文件的真实路径

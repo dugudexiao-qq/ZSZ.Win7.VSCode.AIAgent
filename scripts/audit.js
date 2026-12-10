@@ -1215,6 +1215,30 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('pasting from Excel gives text, not the screenshot Excel attaches (v1.20.2)', function () {
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      const pasteAt = chat.indexOf("inputEl.addEventListener('paste'");
+      assert.ok(pasteAt > 0, 'the paste handler must exist');
+      /* 只看这个处理器内部，别扫到别处的 getData。 */
+      const body = chat.slice(pasteAt, pasteAt + 2600);
+
+      /* 顺序是关键：必须先取文本、再做"没有文本才用图片"的判断。
+       * 先找 image 文件的写法会把 Excel 的表格变成一张图。 */
+      const textAt = body.indexOf("getData('text/plain')");
+      const imgAt = body.indexOf("kind === 'file'");
+      assert.ok(textAt > 0, 'the paste handler must read text/plain');
+      assert.ok(imgAt > 0, 'it must also still handle images');
+      assert.ok(textAt < imgAt,
+        'text must be read BEFORE the image branch — otherwise Excel ranges paste as pictures');
+
+      /* 有文本就 return，不能继续走图片分支。 */
+      assert.ok(/if \(text && !looksLikeImageName\)/.test(body),
+        'the text branch must return early so the image path is skipped');
+      /* 只复制图片文件时，剪贴板文本只有文件名，不能当正文插进去。 */
+      assert.ok(/looksLikeImageName/.test(body),
+        'a lone image filename must not be pasted as text');
+    });
+
     await test('sessions are partitioned per workspace, never shared between windows (v1.20.1)', function () {
       const rt = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
 
