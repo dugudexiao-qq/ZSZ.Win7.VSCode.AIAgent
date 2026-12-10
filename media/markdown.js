@@ -137,7 +137,22 @@
         while (i < n && !isFence(lines[i])) { codeLines.push(lines[i]); i += 1; }
         if (i < n) { i += 1; }
         var attr = lang ? ' data-lang="' + escapeHtml(lang) + '"' : '';
-        out.push('<pre' + attr + '><code>' + escapeHtml(codeLines.join('\n')) + '</code></pre>');
+        var codeText = codeLines.join('\n');
+        /* v1.20.3：代码块外面套一层，右上角放复制按钮。
+         *
+         * 放在 <pre> **外面**（容器里），不塞进 pre 内部：pre 是
+         * overflow:auto 的滚动区，按钮放进去会跟着横向滚走。
+         *
+         * 原始代码同时写进 data-code 属性吗？不 —— 代码里可能有换行、
+         * 引号、</ 等，转义进属性既容易出错又浪费一倍体积。复制时直接用
+         * 按钮旁的 <code> 节点读 textContent，DOM 里的文本已经是解码过的。 */
+        out.push(
+          '<div class="code-wrap' + (lang ? ' has-lang' : '') + '">' +
+            '<button type="button" class="code-copy" data-code-copy="1" title="复制这段代码">复制</button>' +
+            (lang ? '<span class="code-lang">' + escapeHtml(lang) + '</span>' : '') +
+            '<pre' + attr + '><code>' + escapeHtml(codeText) + '</code></pre>' +
+          '</div>'
+        );
         continue;
       }
 

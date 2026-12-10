@@ -2057,6 +2057,13 @@
   /* 过程段的展开/收起用事件委托绑在消息区上：会话切换是 innerHTML 快照还原，
    * 直接绑在块上的监听器会被还原冲掉，委托不会。 */
   messagesEl.addEventListener('click', function (e) {
+    /* v1.20.3：代码块的复制按钮。同样走委托 —— 会话切换会整体替换
+     * innerHTML，绑在按钮上的监听器会被冲掉。 */
+    var copyBtn = e.target && e.target.closest ? e.target.closest('.code-copy') : null;
+    if (copyBtn) {
+      copyCodeBlock(copyBtn);
+      return;
+    }
     /* 撤回本轮改动按钮（v1.10）：消息区节点在会话切换时会被 innerHTML 快照
      * 整体替换，所以用事件委托，data-id 恢复后依然有效。 */
     var undo = e.target && e.target.closest ? e.target.closest('.snap-undo') : null;
@@ -2086,6 +2093,103 @@
      * 主动重算一次，否则展开中间一段后仍会被新消息拽到底部。 */
     stickyBottom = nearBottom();
   });
+
+  /* v1.20.3：复制代码块内容。
+   *
+   * 文本从按钮所在容器里的 <code> 读 textContent —— DOM 里的文本已经是
+   * 解码过的（&lt; 变回 <），不需要再处理 HTML 实体。
+   *
+   * 复制通道按可靠性排序：
+   *   ① navigator.clipboard.writeText  —— 标准，但 webview 里可能被权限挡；
+   *   ② document.execCommand('copy')   —— 老但稳，VS Code 1.70.2 基于的
+   *      Chromium 98 一定支持，而且不要求用户手势之外的东西；
+   *   ③ 选中代码并提示手动 Ctrl+C   —— 前两条都失败时的兜底，至少不让用户
+   *      无从下手。
+   * 之所以不直接用 ①，是因为内网/受限环境下剪贴板 API 常常不可用，
+   * 而这个扩展的主要场景就是那种环境。 */
+  function copyCodeBlock(btn) {
+    var wrap = btn.parentNode;
+    var codeEl = null;
+    if (wrap) {
+      var nodes = wrap.querySelectorAll ? wrap.querySelectorAll('code') : [];
+      if (nodes && nodes.length) { codeEl = nodes[0]; }
+      if (!codeEl && wrap.children) {
+        /* 兜底：手动找 <pre><code>。 */
+        for (var i = 0; i < wrap.children.length; i++) {
+          var c = wrap.children[i];
+          if (c.tagName === 'PRE' && c.children && c.children.length) {
+            codeEl = c.children[0];
+            break;
+          }
+        }
+      }
+    }
+    var text = codeEl ? String(codeEl.textContent || '') : '';
+    if (!text) { return; }
+
+    function done(ok) {
+      showCopyResult(btn, ok);
+    }
+
+    /* ② 优先用 execCommand：同步、无权限提示、老内核也支持。
+     * 做法是临时塞一个 textarea，选中再复制，然后还原焦点。 */
+    var ok = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      /* 放到屏幕外，避免界面闪一下；不能 display:none（那样选不中）。 */
+      ta.style.position = 'fixed';
+      ta.style.top = '-2000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (err) { ok = false; }
+
+    if (ok) { done(true); return; }
+
+    /* ① 再试标准 API（异步）。 */
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        done(true);
+      }).catch(function () {
+        fallbackSelect(codeEl, btn);
+      });
+      return;
+    }
+    fallbackSelect(codeEl, btn);
+  }
+
+  /* ③ 兜底：把代码选中，让用户自己 Ctrl+C。 */
+  function fallbackSelect(codeEl, btn) {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(codeEl);
+      var sel = window.getSelection ? window.getSelection() : null;
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      showCopyResult(btn, false);
+    } catch (err) {
+      showCopyResult(btn, false);
+    }
+  }
+
+  /* 按钮反馈：成功显示"已复制"，1.2 秒后复原。
+   * 失败时提示去手动复制 —— 光变个红字用户不知道该干什么。 */
+  function showCopyResult(btn, ok) {
+    var old = btn.textContent;
+    btn.textContent = ok ? '已复制' : '请按 Ctrl+C';
+    btn.classList.add(ok ? 'copied' : 'copy-failed');
+    if (btn._resetTimer) { clearTimeout(btn._resetTimer); }
+    btn._resetTimer = setTimeout(function () {
+      btn.textContent = old;
+      btn.classList.remove('copied', 'copy-failed');
+      btn._resetTimer = null;
+    }, 1200);
+  }
 
   /* ---- @ 文件引用弹出 ----
    * 输入框里打出 @（词首）即弹出工作区文件的模糊匹配列表；

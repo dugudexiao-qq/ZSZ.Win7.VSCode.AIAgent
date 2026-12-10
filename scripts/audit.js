@@ -1215,6 +1215,32 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('every code block carries a copy button that lives outside the scroll box (v1.20.3)', function () {
+      const md = fs.readFileSync(path.join(__dirname, '..', 'media', 'markdown.js'), 'utf8');
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+
+      /* 渲染侧：包一层 code-wrap，按钮在 pre 之前。 */
+      assert.ok(/class="code-wrap/.test(md), 'code blocks must be wrapped');
+      assert.ok(/class="code-copy"/.test(md), 'a copy button must be emitted');
+
+      /* 交互侧：走事件委托（会话切换会整体替换 innerHTML）。 */
+      assert.ok(/closest\('\.code-copy'\)/.test(chat),
+        'the copy button must be handled via delegation on the message area');
+      assert.ok(/function copyCodeBlock\(/.test(chat), 'there must be a copy routine');
+
+      /* 复制通道要按可靠性降级：execCommand 兜底比 clipboard API 更稳，
+       * 内网环境里 navigator.clipboard 常常不可用。 */
+      assert.ok(/execCommand\('copy'\)/.test(chat), 'must fall back to execCommand');
+      assert.ok(/navigator\.clipboard/.test(chat), 'and also try the async clipboard API');
+      assert.ok(/请按 Ctrl\+C/.test(chat), 'if both fail the user must be told what to do');
+
+      /* 样式：按钮压在框线上，不遮代码。 */
+      assert.ok(/\.code-copy\s*\{/.test(css), 'the button needs styling');
+      assert.ok(/position:\s*absolute/.test(css.slice(css.indexOf('.code-copy {'))),
+        'the button must be positioned against the wrapper');
+    });
+
     await test('pasting from Excel gives text, not the screenshot Excel attaches (v1.20.2)', function () {
       const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
       const pasteAt = chat.indexOf("inputEl.addEventListener('paste'");
