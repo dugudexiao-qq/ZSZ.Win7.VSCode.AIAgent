@@ -1370,7 +1370,13 @@ async function main() {
        * 按行分割后的截断 —— 它们天然不会切在字符中间。 */
       const scans = [
         { file: 'media/chat.js', bad: /\.slice\(0, *[0-9]+\)/g },
-        { file: 'src/agent.js', bad: /\.slice\(0, *[A-Z][A-Z0-9_]*\)/g }
+        { file: 'src/agent.js', bad: /\.slice\(0, *[A-Z][A-Z0-9_]*\)/g },
+        /* v1.21.1：这批文件的用户可见文本截断也必须走 clip。 */
+        { file: 'src/chatView.js', bad: /\.slice\(0, *[0-9]+\)/g },
+        { file: 'src/runtime.js', bad: /\.slice\(0, *[0-9]+\)/g },
+        { file: 'src/taskCheck.js', bad: /\.slice\(0, *[0-9]+\)/g },
+        { file: 'src/updateCheck.js', bad: /\.slice\(0, *[0-9]+\)/g },
+        { file: 'extension.js', bad: /\.slice\(0, *[0-9]+\)/g }
       ];
       const offenders = [];
       scans.forEach(function (sc) {
@@ -1380,7 +1386,10 @@ async function main() {
           if (!sc.bad.test(line)) { return; }
           sc.bad.lastIndex = 0;
           /* 数组：含 slice 的对象名是 list/items/rows/files/… 之类，跳过。 */
-          if (/(^|[^A-Za-z0-9_])(list|items|rows|files|hits|flat|batch|scored|queue|msgs|arr|lines|parts|entries)\.slice\(/.test(line)) { return; }
+          if (/(^|[^A-Za-z0-9_])(list|items|rows|files|hits|flat|batch|scored|queue|msgs|arr|lines|parts|entries|compressedItems)\.slice\(/.test(line)) { return; }
+          /* 纯 ASCII 内容切在这些位置不可能落到代理对中间，放行：
+           *   base64 串前缀、toISOString 生成的时间戳、API key 掩码、小写 id/配置名。 */
+          if (/base64\.slice\(|toISOString\(\)[\s\S]{0,80}\.slice\(|v\.slice\(0, *[24]\)|'\''note-'\'' \+ text\.slice\(|raw\.id \|\||incoming\.id \|\||p\.model \|\|/.test(line)) { return; }
           /* pathUtils 内部的实现本身就在做安全切分。 */
           if (/safeSliceEnd|safeClip|charCodeAt/.test(line)) { return; }
           offenders.push(sc.file + ':' + (i + 1) + ' ' + line.trim().slice(0, 70));
@@ -1395,6 +1404,23 @@ async function main() {
       assert.ok(/pathUtils\.clip\(/.test(agentSrc), 'agent must truncate via pathUtils.clip');
       const chatSrc = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
       assert.ok(/function safeClip\(/.test(chatSrc), 'the webview needs its own safe clip helper');
+    });
+
+    await test('no undefined symbol in the usage-report error path (v1.21.1)', function () {
+      /* agent.js 历史上在 catch 里引用了没 require 的 runtime，breakdown 一抛错
+       * 就再抛 ReferenceError，把原始异常顶掉、中断用量上报。 */
+      const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+      assert.ok(!/\bruntime\./.test(src),
+        'agent.js must not reference `runtime` — it never requires that module');
+      assert.ok(/context breakdown skipped/.test(src) && /console\.log\(/.test(src),
+        'the breakdown catch must log via a real global (console)');
+    });
+
+    await test('numeric XML entities use fromCodePoint, not fromCharCode (v1.21.1)', function () {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'fileImport.js'), 'utf8');
+      assert.ok(!/fromCharCode\(parseInt/.test(src) && !/fromCharCode\(Number/.test(src),
+        'fromCharCode truncates supplementary-plane code points to garbage');
+      assert.ok(/fromCodePoint\(/.test(src), 'numeric entities must decode via fromCodePoint');
     });
 
     await test('no function grows past a readable size (v1.19.2)', function () {

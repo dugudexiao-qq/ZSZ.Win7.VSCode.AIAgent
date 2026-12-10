@@ -43,14 +43,24 @@ const NAMED_ENTITIES = {
   deg: '°', plusmn: '±', laquo: '«', raquo: '»', yen: '¥', euro: '€', pound: '£'
 };
 
+/* v1.21.1：数字实体可能是增补平面码位（如 &#x1F600; emoji），fromCharCode
+ * 只取低 16 位会解成乱码。改用 fromCodePoint，并挡住越界/代理区码位，
+ * 免得畸形实体把整篇文档导入抛断。 */
+function decodeNumericEntity(n) {
+  if (!Number.isInteger(n) || n < 0 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF)) {
+    return '\uFFFD';
+  }
+  try { return String.fromCodePoint(n); } catch (e) { return '\uFFFD'; }
+}
+
 function decodeXmlEntities(text) {
   return String(text)
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-f]+);/gi, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
-    .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(Number(n)); })
+    .replace(/&#x([0-9a-f]+);/gi, function (m, h) { return decodeNumericEntity(parseInt(h, 16)); })
+    .replace(/&#(\d+);/g, function (m, n) { return decodeNumericEntity(Number(n)); })
     .replace(/&([a-z][a-z0-9]*);/gi, function (m, name) {
       const v = NAMED_ENTITIES[String(name).toLowerCase()];
       return v === undefined ? m : v;

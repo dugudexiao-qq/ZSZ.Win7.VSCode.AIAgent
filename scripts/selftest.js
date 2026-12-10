@@ -123,6 +123,18 @@ try {
     assert.strictEqual(JSON.parse(events[0]).a, 1);
   });
 
+  check('SSE flush keeps a trailing event with event:/id: lines (v1.21.1)', function () {
+    /* 旧 flush 只看 buffer 是否以 data: 开头 —— 末尾事件前面带 event:/id:
+     * 行（SSE 规范允许）或没写 \n\n 就会被整条吞掉，思考流最后一帧丢失。 */
+    const decoder = createSseDecoder();
+    let events = decoder.push('data: {"a":1}\n\n');
+    events = events.concat(decoder.push('event: message\nid: 42\ndata: {"b":2}'));
+    assert.strictEqual(events.length, 1, 'incomplete frame stays buffered');
+    events = events.concat(decoder.flush());
+    assert.strictEqual(events.length, 2, 'flush must release the trailing event');
+    assert.strictEqual(JSON.parse(events[1]).b, 2);
+  });
+
   check('request builder targets /v1/chat/completions over https', function () {
     const built = buildRequestOptions({
       config: { baseUrl: 'https://api.example.com/v1/', proxy: '', extraCaFile: '' },
@@ -894,6 +906,15 @@ try {
     const gbk = fileImport.decodeText(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]));
     assert.ok(gbk.text === '中文' || gbk.note === 'UTF-8', 'GBK should decode when ICU supports it');
     assert.strictEqual(fileImport.decodeXmlEntities('a &amp; b &lt;c&gt;'), 'a & b <c>');
+  });
+
+  check('numeric XML entities decode supplementary planes via code point (v1.21.1)', function () {
+    /* fromCharCode 只取低 16 位，&#x1F600; 会解成 0xF600 乱码。
+     * 越界/代理区码位不能让整篇文档抛断。 */
+    assert.strictEqual(fileImport.decodeXmlEntities('hi &#x1F600;'), 'hi \u{1F600}');
+    assert.strictEqual(fileImport.decodeXmlEntities('&#128512;'), '\u{1F600}');
+    assert.strictEqual(fileImport.decodeXmlEntities('&#x110000;'), '\uFFFD');
+    assert.strictEqual(fileImport.decodeXmlEntities('&#xD800;'), '\uFFFD');
   });
 
   check('docx XML becomes plain text, xlsx cells become CSV', function () {
