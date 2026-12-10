@@ -9,8 +9,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { createSseDecoder, buildRequestOptions, isLocalEndpoint, classifyError, extractReasoning } = require('../src/llmClient');
-const { parseToolCall, hasBrokenToolTemplate } = require('../src/toolProtocol');
+const { createSseDecoder, buildRequestOptions, isLocalEndpoint, classifyError, extractReasoning, messageToContent } = require('../src/llmClient');
+const { parseToolCall, parseToolCalls, hasBrokenToolTemplate } = require('../src/toolProtocol');
 // agent.js imports vscode for its tool implementations; the pure helpers we
 // test here only need a placeholder module at require time.
 const Module = require('module');
@@ -244,6 +244,25 @@ try {
     assert.strictEqual(hasBrokenToolTemplate('HTML 里 <parameter> 不是标准标签。'), false);
     assert.strictEqual(parseToolCall('Just a normal answer.'), null);
     assert.strictEqual(parseToolCall('{not json}'), null);
+    /* v1.21.2：网关把工具调用放在 tool_calls（正文空/null）或 content 数组里。 */
+    const tc = [{ id: '1', type: 'function', function: { name: 'readFile', arguments: '{"path":"a.txt"}' } }];
+    assert.deepStrictEqual(parseToolCall(messageToContent({ content: '', tool_calls: tc })),
+      { tool: 'readFile', args: { path: 'a.txt' } }, 'standard tool_calls with empty content');
+    assert.deepStrictEqual(parseToolCall(messageToContent({ content: null, tool_calls: tc })),
+      { tool: 'readFile', args: { path: 'a.txt' } }, 'standard tool_calls with null content');
+    assert.deepStrictEqual(parseToolCall(messageToContent({ content: [
+      { type: 'text', text: '{"tool":"readFile","args":{"path":"a.txt"}}' }
+    ] })), { tool: 'readFile', args: { path: 'a.txt' } }, 'array content segments');
+    assert.strictEqual(parseToolCall(messageToContent({ content: '正在读取', tool_calls: tc })).tool,
+      'readFile', 'prose plus tool_calls still yields the call');
+    assert.strictEqual(parseToolCalls(messageToContent({ content: '', tool_calls: tc.concat([
+      { id: '2', type: 'function', function: { name: 'listFiles', arguments: '{"path":"."}' } }
+    ]) })).length, 2, 'multiple tool_calls are all extracted');
+    /* DeepSeek 原生 token：<｜tool▁call▁begin｜>tool<｜tool▁sep｜>name ... */
+    const dsToken = '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>tool<｜tool▁sep｜>readFile\n```json\n' +
+      '{"path":"a.txt"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>';
+    assert.deepStrictEqual(parseToolCall(dsToken), { tool: 'readFile', args: { path: 'a.txt' } },
+      'DeepSeek native tool token with tool keyword prefix');
   });
 
   check('path guard blocks traversal and absolute escapes', function () {

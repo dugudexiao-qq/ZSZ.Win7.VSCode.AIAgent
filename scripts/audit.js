@@ -1423,6 +1423,18 @@ async function main() {
       assert.ok(/fromCodePoint\(/.test(src), 'numeric entities must decode via fromCodePoint');
     });
 
+    await test('gateway tool_calls / array content are normalized into the tool protocol (v1.21.2)', function () {
+      const llm = fs.readFileSync(path.join(__dirname, '..', 'src', 'llmClient.js'), 'utf8');
+      assert.ok(/function messageToContent\(/.test(llm),
+        'llmClient must translate gateway message shapes into protocol content');
+      assert.ok(/messageToContent\(msg\)/.test(llm),
+        'the non-streaming response parser must actually use messageToContent');
+      assert.ok(/tool_calls/.test(llm), 'standard tool_calls must be handled');
+      const proto = fs.readFileSync(path.join(__dirname, '..', 'src', 'toolProtocol.js'), 'utf8');
+      assert.ok(/parseDeepSeekNative/.test(proto),
+        'DeepSeek native tool tokens must be parsed');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了

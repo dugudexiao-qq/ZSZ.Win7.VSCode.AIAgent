@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.2**：**修：内网网关（strata）调用工具时异常终止**。
+  - 症状：一调用工具就报「Empty or unrecognized response」或直接异常终止。
+  - 根因：本扩展的工具协议是让模型在**正文里**输出一行 JSON；但 OpenAI 兼容网关常把调用放进标准 `tool_calls` 字段（正文留空），或用多模态分段 `content` 数组。旧代码只认字符串正文，把这些都当成"空回复"抛错。
+  - 修法：在**响应读取层**统一归一化 —— `tool_calls`（含 `function.name`/`arguments`）翻译成扩展协议的一行 JSON，`content` 数组取 text 片段拼接，正文与调用并存时调用一定被解析到。流式最后一帧带 `tool_calls` 同样处理。下游解析与主循环不动，行为不变。
+  - 顺带兼容 DeepSeek 原生特殊 token 调用形态（`tool<｜tool▁sep｜>工具名` + JSON），修掉工具名粘上 `tool` 前缀的问题。
+  - 覆盖的返回形态：正文纯 JSON、标准 `tool_calls`（正文空 / null / 有正文）、content 数组、多个 tool_calls、DeepSeek 原生 token —— 全部实测能解析出可执行调用。
+  - 四套测试：selftest 100 / audit 138 / UI 61 / smoke 全绿。
 - **v1.21.1**：**全面代码审查后的三处修复**。
   - **用量上报不再被异常顶掉**：`reportUsage` 的 catch 里引用了从未 require 的 `runtime`，一旦上下文分解抛错，catch 自己先抛 `ReferenceError`，把原始异常吞掉、用量上报中断。改用 Node 内置的 `console` 记日志。
   - **SSE 末尾事件不再丢**：`flush()` 原来只认"剩余内容以 `data:` 开头"，末尾事件若带 `event:`/`id:` 行或没写空行收尾，整条被丢弃（思考流最后一帧凭空消失）。改成 `push`/`flush` 共用同一套 data 行提取。
