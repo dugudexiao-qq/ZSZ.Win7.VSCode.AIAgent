@@ -1215,6 +1215,39 @@ async function main() {
     const results = snap.revert(root, shared);
     assert.ok(results[0].ok);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'before', 'revert must restore the pre-write content');
+    await test('the queue can pause one row, and unattended failures do not halt it (v1.21.0)', function () {
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+
+      /* ① 单条暂停：队列项要有自己的 paused，且与全局 queuePaused 分开判断。 */
+      assert.ok(/paused: item\.paused === true/.test(chat),
+        'each queued item needs its own paused flag');
+      assert.ok(/disabled: queuePaused \|\| item\.paused === true/.test(chat),
+        'a row is disabled if either the queue or the row itself is paused');
+
+      /* ② pumpQueue 必须跳过被单条暂停的，而不是只取队首。
+       *    只取队首的话，队首一暂停整个队列就卡住 —— 正是要修的问题。 */
+      assert.ok(/queue\[i\]\.paused !== true/.test(chat),
+        'pumpQueue must skip individually paused rows');
+      assert.ok(/if \(idx === -1\) \{ return; \}/.test(chat),
+        'when everything is paused it must stop instead of spinning');
+
+      /* ③ 文案要分清"本条暂停"和"队列暂停"，否则用户以为把全部都停了。 */
+      assert.ok(/row\.paused \? '本条暂停' : '队列暂停'/.test(chat),
+        'the paused tag must distinguish a single row from the whole queue');
+
+      /* ④ 托管模式：定时任务轮次要标记出来，出错时跳过继续。 */
+      assert.ok(/var turnUnattended = false/.test(chat), 'the panel must track the unattended turn');
+      assert.ok(/turnUnattended = Boolean\(msg\.scheduledAt\)/.test(chat),
+        'a scheduled turn is unattended');
+      assert.ok(/turnUnattended = false/.test(chat),
+        'a manual dispatch is not unattended');
+      assert.ok(/unattendedKeepGoing/.test(chat),
+        'unattended failures must keep the queue going');
+      /* 但要有上限：连着挂说明是链路坏了，不能无限刷错误。 */
+      assert.ok(/lastErrorKind !== 'timeout' && timeoutStreak < MAX_TIMEOUT_STREAK/.test(chat),
+        'unattended continue must still be bounded by the same streak limit');
+    });
+
     await test('every code block carries a copy button that lives outside the scroll box (v1.20.3)', function () {
       const md = fs.readFileSync(path.join(__dirname, '..', 'media', 'markdown.js'), 'utf8');
       const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
