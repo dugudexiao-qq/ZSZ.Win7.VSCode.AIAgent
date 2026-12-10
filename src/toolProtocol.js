@@ -425,9 +425,49 @@ function rescueEmptyArgs(calls, blocks) {
   }
 }
 
+/* v1.21.2：DeepSeek 原生 function-call token 形态：
+ *   <｜tool▁call▁begin｜>tool<｜tool▁sep｜>readFile
+ *   ```json
+ *   {"path":"a.txt"}
+ *   ```<｜tool▁call▁end｜>
+ * 或 <｜tool▁call▁begin｜>readFile<｜tool▁sep｜>{"path":"a.txt"}...。
+ * 上面的 normalizeSpecialTokens 会把 <｜…｜> token 整段剥掉，留下
+ *   "tool readFile\n```json\n{…}\n```" 或 "readFile{…}"。
+ * 这里在归一化后的文本上认这个形态：首个 JSON 对象当 args，JSON 之前
+ * 出现的一个像工具名的标识符当 tool。只在还没匹配到其它模板时兜底。 */
+function parseDeepSeekNative(text) {
+  const blocks = extractJsonObjects(text);
+  if (!blocks.length) { return null; }
+  const objs = [];
+  blocks.forEach(function (b) {
+    try {
+      const o = JSON.parse(stripTrailingCommas(b));
+      if (o && typeof o === 'object' && !Array.isArray(o)) { objs.push(o); }
+    } catch (e) { /* skip */ }
+  });
+  if (!objs.length) { return null; }
+  /* 已经是标准形态就别抢，交给通用解析。 */
+  for (let i = 0; i < objs.length; i++) {
+    if (typeof objs[i].tool === 'string' || typeof objs[i].name === 'string') { return null; }
+  }
+  const before = text.slice(0, text.indexOf(blocks[0])).replace(/```json/gi, '').replace(/```/g, '').trim();
+  const m = before.match(/\b([A-Za-z_][A-Za-z0-9_.\-]*)\s*$/);
+  if (!m) { return null; }
+  /* normalizeSpecialTokens 剥掉 <｜tool▁sep｜> 后，关键字 tool 会和工具名
+   * 粘成 "toolreadFile"（DS1 形态）；单独一个 "tool" 则没有工具名。 */
+  let name = m[1];
+  if (name === 'tool') { return null; }
+  if (name.indexOf('tool') === 0 && name.length > 4) { name = name.slice(4); }
+  if (!name) { return null; }
+  return asToolCall({ tool: name, args: objs[0] });
+}
+
 function parseToolCalls(content) {
   const text = normalizeSpecialTokens(String(content || ''));
   if (!text.trim()) { return []; }
+
+  const deepseek = parseDeepSeekNative(text);
+  if (deepseek) { return [deepseek]; }
 
   const dsml = parseDsmlInvoke(text);
   if (dsml) { return [dsml]; }

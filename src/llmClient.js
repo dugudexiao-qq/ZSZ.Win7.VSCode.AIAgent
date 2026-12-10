@@ -61,6 +61,60 @@ function createSseDecoder() {
   };
 }
 
+/* v1.21.2：把网关返回的 assistant 正文归一化成扩展协议认识的"一行 JSON"。
+ *
+ * 本扩展的工具协议是让模型在正文里输出 {"tool":...,"args":...}。但 OpenAI
+ * 兼容网关（内网 strata 等）有两种常见返回形态会让正文看起来是空的：
+ *   ① 标准 function calling：正文 content 为空/null，调用放在 message.tool_calls；
+ *   ② 多模态分段：content 是 [{type:'text',text:'...'},…] 数组，不是字符串。
+ * 旧代码只认字符串正文，两种情况都当成"空回复"抛错 —— 用户看到的就是
+ * "一调用工具就异常终止"。这里在读取层就把它们翻译成协议正文，下游
+ * parseToolCalls 完全不用改。
+ *
+ * 同时带正文和 tool_calls 时：工具 JSON 附在正文后（有 call 主循环就不显示
+ * 正文，不会污染界面），确保调用一定被解析到。 */
+function messageToContent(message) {
+  const msg = message || {};
+  let text = '';
+  const content = msg.content;
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content)) {
+    const parts = [];
+    content.forEach(function (part) {
+      if (typeof part === 'string') { parts.push(part); return; }
+      if (part && typeof part.text === 'string') { parts.push(part.text); }
+    });
+    text = parts.join('\n');
+  }
+
+  const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+  const jsonLines = [];
+  calls.forEach(function (c) {
+    if (!c || typeof c !== 'object') { return; }
+    let name = '';
+    let rawArgs = null;
+    if (c.function && typeof c.function === 'object') {
+      name = c.function.name;
+      rawArgs = c.function.arguments;
+    } else if (typeof c.name === 'string') {
+      name = c.name;
+      rawArgs = c.args;
+    }
+    if (typeof name !== 'string' || !name.trim()) { return; }
+    let args = rawArgs;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch (e) { args = {}; }
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) { args = {}; }
+    jsonLines.push(JSON.stringify({ tool: name.trim(), args: args }));
+  });
+  if (jsonLines.length) {
+    text = (text ? text + '\n' : '') + jsonLines.join('\n');
+  }
+  return text;
+}
+
 /* Only real reasoning fields are surfaced. If the endpoint does not send one,
  * the UI shows nothing - we never fabricate a chain of thought. */
 function extractReasoning(delta) {
@@ -384,6 +438,11 @@ async function chatCompletion(params) {
           const delta = choice.delta || choice.message || {};
           const piece = typeof delta.content === 'string' ? delta.content : '';
           if (piece) { full.text += piece; full.emitted = true; onDelta(piece); }
+          /* 流式帧里也可能直接带 tool_calls（网关把整条调用塞在最后一帧）。 */
+          if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
+            const line = messageToContent({ tool_calls: delta.tool_calls });
+            if (line) { full.text += (full.text ? '\n' : '') + line; full.emitted = true; }
+          }
           const thought = extractReasoning(delta);
           if (thought) { full.thinking += thought; full.emitted = true; onThought(thought); }
         }
@@ -394,7 +453,7 @@ async function chatCompletion(params) {
         let text = '';
         if (json && json.choices && json.choices.length) {
           const msg = json.choices[0].message || {};
-          text = typeof msg.content === 'string' ? msg.content : '';
+          text = messageToContent(msg);
           const thought = extractReasoning(msg);
           if (thought) { full.thinking += thought; onThought(thought); }
         }
@@ -458,6 +517,7 @@ module.exports = {
   isLocalEndpoint,
   classifyError,
   extractReasoning,
+  messageToContent,
   chatCompletion,
   checkConnection,
   CancelledError
