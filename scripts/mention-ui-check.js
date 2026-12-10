@@ -147,6 +147,17 @@ const sandbox = {
   clearTimeout: clearTimeout,
   setInterval: setInterval,
   clearInterval: clearInterval,
+  /* v1.20.2：粘贴图片走 FileReader。桩里给一个"永远读不出内容"的版本 ——
+   * 测试只关心"有没有进入图片分支"，不需要真的编码出 base64。 */
+  FileReader: function () {
+    this.onload = null;
+    this.onerror = null;
+    this.result = '';
+    this.readAsDataURL = function () {
+      const self = this;
+      setTimeout(function () { if (self.onload) { self.onload(); } }, 0);
+    };
+  },
   console: console,
   Date: Date,
   Math: Math,
@@ -288,6 +299,56 @@ check('paste event inserts clipboard text at the caret (v1.7.9 paste fix)', func
     clipboardData: { getData: function () { return '贴进来的文字'; } }
   });
   assert.strictEqual(input.value, '前贴进来的文字后', 'paste must insert at the caret');
+});
+
+check('an Excel range pastes as text, not as the screenshot Excel also puts on the clipboard (v1.20.2)', function () {
+  /* 从 Excel 复制一片单元格时，剪贴板里同时有 text/plain 和 image/png。
+   * 旧逻辑看到图片就把文本扔了 —— 用户粘进来一张图，内容既不能改，
+   * 模型也没法逐行读。这里钉住"有文本就优先文本"。 */
+  input.value = '';
+  posted.length = 0;
+  fire(input, 'paste', {
+    preventDefault: function () {},
+    clipboardData: {
+      getData: function () { return '姓名\t年龄\n张三\t30\n李四\t25'; },
+      items: [{ kind: 'file', type: 'image/png', getAsFile: function () { return { size: 100, name: 'clip.png' }; } }]
+    }
+  });
+  assert.strictEqual(input.value, '姓名\t年龄\n张三\t30\n李四\t25',
+    'the tab-separated text must win over the attached image');
+  assert.strictEqual(posted.filter(function (m) { return m && m.type === 'pasteImage'; }).length, 0,
+    'no image attachment should be created when there is text');
+});
+
+check('a real screenshot still pastes as an image (no text on the clipboard)', function () {
+  /* 纯截图：剪贴板里没有文本，只有图片 —— 必须仍然走图片那条路。 */
+  input.value = '';
+  posted.length = 0;
+  const fakeFile = { size: 120, name: 'shot.png', type: 'image/png' };
+  fire(input, 'paste', {
+    preventDefault: function () {},
+    clipboardData: {
+      getData: function () { return ''; },
+      items: [{ kind: 'file', type: 'image/png', getAsFile: function () { return fakeFile; } }]
+    }
+  });
+  /* readPastedImage 走 FileReader；桩里没有真文件，这里只断言"没有把空文本插进去"，
+   * 真正的图片通道由 readPastedImage 单独覆盖。 */
+  assert.strictEqual(input.value, '', 'an empty clipboard text must not insert anything');
+});
+
+check('copying an image FILE inserts the picture, not the bare filename', function () {
+  /* 资源管理器里复制一个图片文件，剪贴板文本只是文件名。插进去是噪音。 */
+  input.value = '';
+  posted.length = 0;
+  fire(input, 'paste', {
+    preventDefault: function () {},
+    clipboardData: {
+      getData: function () { return 'image.png'; },
+      items: [{ kind: 'file', type: 'image/png', getAsFile: function () { return { size: 50, name: 'image.png', type: 'image/png' }; } }]
+    }
+  });
+  assert.strictEqual(input.value, '', 'a lone image filename must not be pasted as text');
 });
 
 check('dropped files ask the host, reply inserts @relative tokens (v1.7.9 drag fix)', function () {

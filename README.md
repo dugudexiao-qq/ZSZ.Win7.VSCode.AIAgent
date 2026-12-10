@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.20.1-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.20.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.20.2**：**修：从 Excel 复制的内容被识别成图片**。
+  - 原因：从 Excel / Word / 网页表格复制时，剪贴板里同时有三份数据 —— `text/html`、`text/plain`、以及一份 `image/png`（Excel 附带的"截图版"，给不支持富文本的程序用）。旧逻辑先找图片、找到就直接发图并 return，把真正的文本扔了。
+  - 后果：粘进来是一张图，内容既不能改，模型也读不了每一行 —— 想让它分析表格数据完全做不到。
+  - 修法：**判断顺序反过来**。先取 `text/plain`，有非空文本就按文本插入；完全没有文本（纯截图 / 纯图片文件）才走图片通道。也就是「要不要当图片」由"有没有文本"决定，不是"有没有图片"。
+  - 例外兜底：资源管理器里复制一个图片文件时，剪贴板文本只有文件名（`image.png`）。判据收窄到"单行、带图片后缀、不含制表符/换行"才当图片，避免把文件名当成正文插进去。Excel 的表格带制表符或换行，不会误判。
 - **v1.20.1**：**会话按工作区隔离，两个窗口不再串内容**。
   - 问题：`globalState` 是「按扩展存」的，不按窗口。同时开两个 VS Code 窗口、各开一个工作区时，两边读的是**同一个** `win7Agent.sessionIndex` —— A 窗口能看到 B 窗口的对话，B 一保存又把 A 的覆盖掉。
   - 修法：会话键加上工作区分区前缀 `win7Agent.zone.<指纹>.*`。指纹**复用**已有的 `workspaceKeyRoot()`（已做路径归一化：反斜杠转正斜杠、统一小写），不再另写一套 hash —— 两套实现迟早会偏离，那时「规则」和「会话」会分到不同的区，排查起来极其痛苦。
