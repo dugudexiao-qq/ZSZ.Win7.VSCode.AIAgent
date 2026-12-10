@@ -301,6 +301,42 @@ check('paste event inserts clipboard text at the caret (v1.7.9 paste fix)', func
   assert.strictEqual(input.value, '前贴进来的文字后', 'paste must insert at the caret');
 });
 
+check('a fenced code block gets a copy button outside the pre box (v1.20.3)', function () {
+  const md = require('../media/markdown.js');
+  const html = md.render('```js\nconst a = 1;\nconsole.log(a);\n```');
+
+  /* 按钮必须在 <pre> **外面**：pre 是横向滚动区，放进去会跟着滚走。 */
+  const wrapStart = html.indexOf('class="code-wrap');
+  const preStart = html.indexOf('<pre');
+  const btnAt = html.indexOf('class="code-copy"');
+  assert.ok(wrapStart !== -1, 'the code block must be wrapped');
+  assert.ok(btnAt !== -1, 'there must be a copy button');
+  assert.ok(wrapStart < btnAt && btnAt < preStart,
+    'the button must sit before <pre> inside the wrapper, not inside the scroll box');
+
+  /* 语言标签照旧显示。 */
+  assert.ok(/class="code-lang">js</.test(html), 'the language tag must still render');
+
+  /* 代码内容要原样保留（转义后的形态）。 */
+  assert.ok(/<code>const a = 1;\nconsole\.log\(a\);<\/code>/.test(html),
+    'the code text must be intact');
+
+  /* 没有语言标注时不该有语言标签，但按钮要在。 */
+  const plain = md.render('```\nline1\nline2\n```');
+  assert.ok(/class="code-copy"/.test(plain), 'a language-less block also gets a copy button');
+  assert.ok(!/class="code-lang"/.test(plain), 'no language tag when none was given');
+});
+
+check('code containing HTML or quotes survives the copy round-trip', function () {
+  const md = require('../media/markdown.js');
+  /* 危险字符必须被转义，但复制出来应当是原始代码 —— 这里验证渲染侧
+   * 不把内容吃掉（复制时读的是 textContent，浏览器会还原实体）。 */
+  const html = md.render('```html\n<script>alert("x")</script>\nA & B\n```');
+  assert.ok(!/<script>/.test(html), 'raw script tag must not appear in the output');
+  assert.ok(/&lt;script&gt;/.test(html), 'it must be escaped instead');
+  assert.ok(/A &amp; B/.test(html), 'ampersands must be escaped too');
+});
+
 check('an Excel range pastes as text, not as the screenshot Excel also puts on the clipboard (v1.20.2)', function () {
   /* 从 Excel 复制一片单元格时，剪贴板里同时有 text/plain 和 image/png。
    * 旧逻辑看到图片就把文本扔了 —— 用户粘进来一张图，内容既不能改，

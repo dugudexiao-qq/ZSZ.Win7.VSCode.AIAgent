@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.20.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.20.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.20.3**：**代码块右上角加复制按钮**。
+  - 位置：压在代码框**上沿外侧**，不遮第一行代码；语言标签移到左上与之对称。平时低对比（不吵），鼠标移到代码块上才变亮。
+  - 按钮在 `<pre>` **外面**：pre 是横向滚动区，放进去会跟着一起滚走。
+  - 复制通道按可靠性降级：① `execCommand('copy')`（同步、无权限提示、Chromium 98 一定支持）→ ② `navigator.clipboard.writeText` → ③ 选中代码并提示"请按 Ctrl+C"。之所以不优先用标准 API，是因为本扩展的主场景是内网受限环境，剪贴板 API 常不可用。
+  - 复制文本从 `<code>` 的 `textContent` 读，DOM 里已经是解码过的，不需要处理 HTML 实体 —— 代码里有 `<script>`、`&`、引号都能原样复制回来。
+  - 反馈：成功显示「已复制」1.2 秒后复原；失败显示「请按 Ctrl+C」而不是只变红 —— 光变颜色用户不知道该干什么。
+  - 点击走事件委托：会话切换会整体替换 innerHTML，绑在按钮上的监听器会被冲掉。
 - **v1.20.2**：**修：从 Excel 复制的内容被识别成图片**。
   - 原因：从 Excel / Word / 网页表格复制时，剪贴板里同时有三份数据 —— `text/html`、`text/plain`、以及一份 `image/png`（Excel 附带的"截图版"，给不支持富文本的程序用）。旧逻辑先找图片、找到就直接发图并 return，把真正的文本扔了。
   - 后果：粘进来是一张图，内容既不能改，模型也读不了每一行 —— 想让它分析表格数据完全做不到。

@@ -1675,3 +1675,71 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .sess-row.has-done .s-title {
   font-weight: 600;
 }
+
+/* v1.20.3：代码块复制按钮
+ *
+ * 位置：贴在代码框**上沿外侧**（top 用负值推到边界上方），不遮住第一行代码。
+ * 放框内会挡住内容，放框外又要有落点 —— 所以压在上边框线上，属于
+ * "看起来在框上、实际不影响阅读"的那一档。
+ *
+ * 平时低对比、悬停才明显：一份回答里常有好几段代码，按钮一直很亮会很吵。 */
+.code-wrap {
+  position: relative;
+  margin: 8px 0;
+}
+/* pre 自己已经有 8px 上下边距，这里收掉，避免双重间距把代码块拉散。 */
+.code-wrap > pre {
+  margin: 0;
+}
+.code-copy {
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  z-index: 2;
+  padding: 1px 7px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  /* 低对比默认态：和代码框背景接近，只是"在那里"。 */
+  color: var(--vscode-descriptionForeground, #999);
+  background: var(--vscode-editor-background, #1e1e1e);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  opacity: 0.72;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  font-family: inherit;
+}
+.code-wrap:hover .code-copy,
+.code-copy:focus {
+  opacity: 1;
+  color: var(--vscode-textLink-foreground, #4aa3df);
+  border-color: var(--vscode-textLink-foreground, #4aa3df);
+}
+/* 语言标签：放左上，和右上的复制按钮对称，只在有语言时出现。 */
+.code-lang {
+  position: absolute;
+  top: -9px;
+  left: 8px;
+  z-index: 2;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 8px;
+  color: var(--vscode-descriptionForeground, #999);
+  background: var(--vscode-editor-background, #1e1e1e);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  opacity: 0.72;
+  user-select: none;
+}
+/* 复制结果反馈。绿色成功、红色失败 —— 与"券商红涨绿跌"无关，
+ * 这里是操作反馈，沿用通用习惯。 */
+.code-copy.copied {
+  opacity: 1;
+  color: #3fb950;
+  border-color: #3fb950;
+}
+.code-copy.copy-failed {
+  opacity: 1;
+  color: var(--vscode-errorForeground, #e5534b);
+  border-color: var(--vscode-errorForeground, #e5534b);
+}
