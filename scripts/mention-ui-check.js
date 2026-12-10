@@ -1112,7 +1112,61 @@ check('a scheduled task sits at the bottom until it comes due, then jumps to the
   hostMessage({ type: 'autoQueue', items: [] });
 });
 
+check('a single queued message can be paused on its own (v1.21.0)', function () {
+  /* 需求：队列里排了多条时，能只跳掉其中一条，而不是把整个队列停下。 */
+  hostMessage({ type: 'cleared' });
+  hostMessage({ type: 'schedules', items: [] });
+  hostMessage({ type: 'autoQueue', items: [] });
+
+  /* 忙碌态下发消息 → 进本地队列而不是立刻发出。 */
+  hostMessage({ type: 'busy', value: true, startedAt: Date.now() });
+  input.value = '第一条';
+  fire(els.send, 'click');
+  input.value = '第二条';
+  fire(els.send, 'click');
+  assert.ok(taskQueued('第一条') && taskQueued('第二条'),
+    'both messages must sit in the queue: ' + taskText());
+
+  /* 每一行都该有自己的「暂停」，而不是只能整队停。 */
+  function findBtn(node, label) {
+    if (!node || !node.textContent) { return null; }
+    if (node.textContent === label && /task-act|task-headbtn/.test(node.className || '') &&
+        node._handlers && node._handlers.click) {
+      return node;
+    }
+    const kids = node.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      const hit = findBtn(kids[i], label);
+      if (hit) { return hit; }
+    }
+    return null;
+  }
+
+  const rows = els.taskitems.children.filter(function (r) { return /待发/.test(r.textContent || ''); });
+  assert.ok(rows.length >= 2, 'rows: ' + taskText());
+  const pauseBtn = findBtn(rows[0], '暂停');
+  assert.ok(pauseBtn, 'a queued row must offer its own 暂停 button: ' + taskText());
+
+  fire(pauseBtn, 'click');
+
+  assert.ok(/本条暂停/.test(taskText()), 'that row must be marked 本条暂停: ' + taskText());
+  /* 关键：不能变成"队列暂停"—— 那是整队停，用户点单条不该是这个效果。 */
+  assert.strictEqual(queuePaused(), false,
+    'pausing one row must NOT pause the whole queue: ' + taskText());
+
+  /* 再点「继续」恢复。 */
+  const pausedRow = els.taskitems.children.filter(function (r) { return /本条暂停/.test(r.textContent || ''); })[0];
+  const resumeBtn = findBtn(pausedRow, '继续');
+  assert.ok(resumeBtn, 'a paused row must offer 继续');
+  fire(resumeBtn, 'click');
+  assert.ok(!/本条暂停/.test(taskText()), 'clicking 继续 must un-pause that row: ' + taskText());
+
+  hostMessage({ type: 'busy', value: false, elapsedMs: 100 });
+});
+
 check('a disabled due task does not jump ahead of runnable work', function () {
+  /* 上一条测试会在队列里留下消息；清一下，这个用例假设队列是空的。 */
+  hostMessage({ type: 'cleared' });
   hostMessage({ type: 'schedules', items: [] });
   hostMessage({ type: 'autoQueue', items: [
     { id: 'p1', text: '能跑的一条', when: '10:00 已到点', at: Date.now() - 3000 }
@@ -1271,8 +1325,11 @@ checkAsync('a timed-out turn keeps the queue running instead of pausing it (v1.1
   assert.strictEqual(sends[0].text, '接着做第二件事');
   assert.strictEqual(queuePaused(), false, 'the queue must not be paused by a timeout');
   const notes = els.messages.children.filter(function (c) { return c.className === 'msg subtask'; });
-  assert.ok(notes.some(function (n) { return /超时/.test(n.textContent) && /队列继续发送/.test(n.textContent); }),
-    'the transcript must say why it kept going');
+  /* 只要说清"为什么继续"就行，不绑死具体措辞（v1.21.0 改过一次文案）。 */
+  assert.ok(notes.some(function (n) {
+    return /超时/.test(n.textContent) && /继续发送/.test(n.textContent);
+  }), 'the transcript must say why it kept going: ' +
+    notes.map(function (n) { return n.textContent; }).join(' | '));
 });
 
 checkAsync('authentication errors still pause the queue (no point hammering a dead key)', async function () {
@@ -1294,6 +1351,54 @@ checkAsync('a confirm-timeout is treated like a human decision, not like a slow 
     'CONFIRM TIMEOUT: nobody answered the write confirmation within 300 s.', '这条也不该自动发');
   assert.strictEqual(sends.length, 0, 'an unanswered dialog must not auto-continue');
   assert.strictEqual(queuePaused(), true);
+});
+
+checkAsync('in unattended mode a failed run keeps the queue going (v1.21.0)', async function () {
+  /* 需求：托管（无人值守）模式下，上一条出问题不要把队列停掉 ——
+   * 没人在旁边点「继续」，一停就永远不动了，后面排着的消息全部作废。
+   *
+   * "托管"的判断依据是宿主发的 userMessage 带 scheduledAt（定时任务到点）。
+   * round() 模拟的是用户手动发起的轮次，所以这里手工构造一条定时任务轮次。 */
+  hostMessage({ type: 'cleared' });
+  posted.length = 0;
+
+  hostMessage({ type: 'busy', value: true, startedAt: Date.now() });
+  /* 定时任务开始执行：这条消息由宿主发起，带 scheduledAt。 */
+  hostMessage({ type: 'userMessage', text: '定时任务的正文', scheduledAt: Date.now() });
+  /* 排一条在后面。 */
+  input.value = '后面排着的一条';
+  fire(els.send, 'click');
+  assert.ok(taskQueued('后面排着的一条'), 'precondition: the follow-up must be queued');
+
+  const mark = posted.length;
+  /* 这一轮失败：非超时错误（比如工具调用失败）。 */
+  hostMessage({ type: 'error', text: '某个工具调用失败', kind: 'other' });
+  hostMessage({ type: 'done' });
+  await tick(120);
+
+  /* 队列该继续，不该暂停。 */
+  assert.strictEqual(queuePaused(), false,
+    'unattended mode must not pause the queue on error: ' + taskText());
+  const sends = sendsAfter(mark);
+  assert.strictEqual(sends.length, 1, 'the queued message must still be sent after the failure');
+  assert.strictEqual(sends[0].text, '后面排着的一条');
+
+  /* 并且要说清楚"为什么继续" —— 静默跳过会让人以为那条成功了。 */
+  const notes = els.messages.children.filter(function (c) { return c.className === 'msg subtask'; });
+  assert.ok(notes.some(function (n) { return /托管模式继续/.test(n.textContent); }),
+    'the transcript must say the queue is continuing in unattended mode');
+
+  hostMessage({ type: 'busy', value: false, elapsedMs: 100 });
+});
+
+checkAsync('a manual run that fails still pauses the queue (v1.21.0)', async function () {
+  /* 反向保证：用户自己发的消息出错时仍按原逻辑暂停。
+   * 让人来决定，比自动跳过一条可能本来就错的消息更稳。 */
+  hostMessage({ type: 'cleared' });
+  posted.length = 0;
+  const sends = await round('other', '这个请求本身有问题', '这条不该自动发');
+  assert.strictEqual(sends.length, 0, 'a manual failure must not auto-continue');
+  assert.strictEqual(queuePaused(), true, 'a manual failure must pause and wait for a human');
 });
 
 checkAsync('after repeated timeouts the queue pauses, so a dead server is not hammered', async function () {

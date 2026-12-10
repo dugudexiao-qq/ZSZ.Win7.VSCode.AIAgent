@@ -74,6 +74,15 @@
   var segThoughtRaw = '';
   var pendingTool = null;       // 正在执行的工具段 { el, head, glyph, label, body, title, argsRaw, startedAt }
   var hadError = false;
+  /* v1.21.0：本轮是不是「托管模式」（定时任务到点后无人值守执行）。
+   *
+   * 用途：托管模式下出错不该把整个队列停掉 —— 没人守在那里点「继续」，
+   * 一停就永远不会再动了，后面的消息全部作废。正确做法是记下这条失败、
+   * 接着发下一条，最后一并汇报。
+   *
+   * 判断依据是宿主发的 userMessage 带 scheduledAt（定时任务由宿主发起，
+   * 前端没走过 dispatch）。dispatch 里会把它重置为 false。 */
+  var turnUnattended = false;
 
   /* Locally editable outbound queue. The host session stays one-at-a-time;
    * this queue lets the human keep typing while a reply is still streaming. */
@@ -671,7 +680,13 @@
         when: pending ? '当前回复结束后发送' : '下一条',
         gap: '',
         repeat: '',
-        disabled: queuePaused,
+        /* v1.21.0：单条暂停。以前只有全局 queuePaused，用户想跳过其中一条
+         * 只能把整个队列停掉再手工删 —— 排了五条时很难受。
+         * item.paused 是这一条自己的状态，与全局暂停互不覆盖：
+         *   · 全局暂停 → 全部不走；
+         *   · 单条暂停 → 其余照常，这条等用户点「继续」。 */
+        paused: item.paused === true,
+        disabled: queuePaused || item.paused === true,
         text: item.text,
         short: item.text,
         queued: true
@@ -759,7 +774,7 @@
     taskPauseBtn.className = 'task-headbtn' + (queuePaused ? ' on' : '');
     taskPauseBtn.title = queuePaused
       ? '队列已暂停：待发送的消息只挂着不发送，点一下继续'
-      : '暂停队列：待发送的消息挂在队列里不发送（定时任务不受影响）';
+      : '暂停整个队列：待发送的消息挂在队列里不发送（定时任务不受影响）。只想跳过某一条，用那条自己的「暂停」';
     /* 没有待发送的消息时暂停按钮没有意义，直接禁用而不是留个空按钮。 */
     taskPauseBtn.disabled = queued === 0 && !queuePaused;
   }
@@ -922,7 +937,11 @@
     if (row.disabled) {
       var paused = document.createElement('span');
       paused.className = 'task-paused';
-      paused.textContent = row.kind === 'queue' ? '队列暂停' : '已暂停';
+      /* v1.21.0：区分"这一条自己暂停"和"整个队列暂停" —— 两种原因
+       * 混淆的话，用户点了单条暂停却看到"队列暂停"，会以为把全部都停了。 */
+      paused.textContent = row.kind === 'queue'
+        ? (row.paused ? '本条暂停' : '队列暂停')
+        : '已暂停';
       head.appendChild(paused);
     }
 
@@ -952,6 +971,28 @@
         vscode.postMessage({ type: 'taskManage', id: row.id });
       }));
     } else {
+      /* v1.21.0：单条暂停 / 继续。
+       *
+       * 全局暂停按钮管的是"整个队列停不停"，这里管的是"这一条发不发"。
+       * 两个粒度都需要：排了五条时，想跳过中间一条不该把全部停掉再做减法。
+       *
+       * 恢复只走这一条自己的按钮（用户明确要求），不去动全局状态 ——
+       * 否则点一下"继续"顺手把队列整体放行了，用户会莫名其妙看到
+       * 一堆没准备好的消息发出去。 */
+      acts.appendChild(smallBtn(row.paused ? '继续' : '暂停',
+        row.paused ? '把这条放回队列，轮到它就发送' : '单独跳过这一条（其余照常发送）',
+        'task-toggle', function () {
+          for (var q = 0; q < queue.length; q++) {
+            if ('q:' + queue[q].id === row.id) {
+              queue[q].paused = !queue[q].paused;
+              break;
+            }
+          }
+          renderTasks();
+          /* 刚放行的那条如果正好轮到，立刻发出去，不必等下一次轮询。
+           * 队列里还有暂停条目时 pumpQueue 会自己找下一条可行的，不用区分。 */
+          if (!queuePaused) { pumpQueue(); }
+        }));
       acts.appendChild(smallBtn('编辑', '改这条待发送的内容', '', function () {
         for (var q = 0; q < queue.length; q++) {
           if ('q:' + queue[q].id === row.id) { queue[q].editing = true; break; }
@@ -1801,7 +1842,15 @@
 
   function pumpQueue() {
     if (busy || queuePaused || !queue.length) { return; }
-    var next = queue.shift();
+    /* v1.21.0：跳过被单独暂停的条目，但不把它从队列里删掉 ——
+     * 用户点「继续」时它还在原位，顺序不变。
+     * 一条都没有可发的就停下，等用户处理（全暂停时不该空转）。 */
+    var idx = -1;
+    for (var i = 0; i < queue.length; i++) {
+      if (queue[i].paused !== true) { idx = i; break; }
+    }
+    if (idx === -1) { return; }
+    var next = queue.splice(idx, 1)[0];
     renderTasks();
     dispatch(next.text);
   }
@@ -1812,6 +1861,9 @@
     currentRaw = '';
     hadError = false;
     lastErrorKind = '';
+    /* v1.21.0：用户手动发出的消息不是托管模式，出错时仍按原逻辑暂停队列
+     * （让人来决定要不要继续，比自动跳过错的东西更稳妥）。 */
+    turnUnattended = false;
     lastCheck = null;
     resetToolDedupe();
     phaseText.textContent = '正在准备请求…';
@@ -2745,6 +2797,9 @@
         lastCheck = null;
         currentBubble = null;
         currentRaw = '';
+        /* v1.21.0：带 scheduledAt 说明是定时任务到点执行 —— 这一轮按
+         * 托管模式处理（出错不停队列）。 */
+        turnUnattended = Boolean(msg.scheduledAt);
         resetToolDedupe();
         phaseText.textContent = '定时任务开始执行…';
         phaseText.className = 'ptext';
@@ -2897,10 +2952,27 @@
           /* 超时不算「队列的错」：上一轮等太久被掐断，和排队的下一条内容无关，
            * 接着发；连续超时到上限（多半是服务已经死了）才停下来等人。 */
           var keepGoing = hadError && lastErrorKind === 'timeout' && timeoutStreak < MAX_TIMEOUT_STREAK;
-          if (keepGoing) {
+
+          /* v1.21.0：托管模式（定时任务无人值守）下出错**不停队列**。
+           *
+           * 原因：无人值守时没人在旁边点「继续」，一暂停就永远不会再动，
+           * 后面排着的消息全部作废。正确做法是记一条失败、继续发下一条，
+           * 让用户回来时看到完整的"哪条成了、哪条挂了"。
+           *
+           * 但不无限重试：走 timeoutStreak 同一个计数器做上限保护 ——
+           * 连着挂 MAX_TIMEOUT_STREAK 条说明是链路/配置坏了（不是某条消息的
+           * 问题），这时候继续发也只是把同样的错误刷 N 遍，不如停下等人。 */
+          var unattendedKeepGoing = hadError && turnUnattended &&
+            lastErrorKind !== 'timeout' && timeoutStreak < MAX_TIMEOUT_STREAK;
+
+          if (keepGoing || unattendedKeepGoing) {
             timeoutStreak += 1;
-            addMessage('subtask', '[系统] 上一轮请求超时，队列继续发送剩余 ' + queue.length + ' 条');
-            phaseText.textContent = '上一轮超时，继续发送队列剩余 ' + queue.length + ' 条';
+            /* 超时和"这条本身出错"是两种原因，提示要分开写 ——
+             * 都写成「超时」会让用户以为是网络问题，实际可能是这条消息
+             * 本身触发了某个必然失败的操作。 */
+            var why = lastErrorKind === 'timeout' ? '请求超时' : '这一条执行失败';
+            addMessage('subtask', '[系统] ' + why + '，托管模式继续发送队列剩余 ' + queue.length + ' 条');
+            phaseText.textContent = why + '，继续发送队列剩余 ' + queue.length + ' 条';
             phaseText.className = 'ptext awaiting';
             setTimeout(pumpQueue, 60);
           } else if (hadError) {

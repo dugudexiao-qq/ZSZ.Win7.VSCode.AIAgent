@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.20.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.0-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,15 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.0**：**队列支持单条暂停；托管模式出错不再终止队列**。
+  - **单条暂停**：每条待发送消息带自己的「暂停 / 继续」。以前只有全局开关，排了五条想跳过中间一条，只能整队停掉再做减法。
+  - `pumpQueue` 改成「找第一条没被单独暂停的」而不是「取队首」—— 取队首的话，队首一暂停整个队列就卡住。全部暂停时直接返回，不空转。
+  - 标签分清两种原因：单条停显示「本条暂停」，整队停显示「队列暂停」。混淆的话用户点单条却看到"队列暂停"，会以为把全部都停了。
+  - 恢复只走这条自己的「继续」，不去动全局状态 —— 否则点一下顺手把整队放行，用户会莫名其妙看到一堆没准备好的消息发出去。
+  - **托管模式出错不终止队列**：定时任务到点后无人值守执行时，出错不再 `queuePaused = true`，而是跳过失败那条继续发。没人守着点「继续」，一停就永远不动了。
+  - 但有上限：沿用 `timeoutStreak` 同一个计数器，连挂 `MAX_TIMEOUT_STREAK` 条说明是链路/配置坏了，不是某条消息的问题，此时停下等人。
+  - 提示分开写：「请求超时」和「这一条执行失败」是两种原因，都写成超时会让用户以为是网络问题。
+  - 反向保证：**用户手动**发的消息出错时仍按原逻辑暂停 —— 让人来决定，比自动跳过一条可能本来就错的消息更稳。
 - **v1.20.3**：**代码块右上角加复制按钮**。
   - 位置：压在代码框**上沿外侧**，不遮第一行代码；语言标签移到左上与之对称。平时低对比（不吵），鼠标移到代码块上才变亮。
   - 按钮在 `<pre>` **外面**：pre 是横向滚动区，放进去会跟着一起滚走。
