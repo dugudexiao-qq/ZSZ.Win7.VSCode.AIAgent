@@ -919,6 +919,29 @@ async function main() {
   reloaded._views.forEach(function (v) { assert.ok(v.webview); });
   console.log('  PASS  a restarted panel replays the saved conversation once the webview is ready');
 
+  /* v1.22.0：Stop 竞态回归。带 sid 停一个已结束的会话，绝不能误停当前正在
+   * 跑的另一轮。用真实方法实现（借原型 + 最小实例），不靠正则猜。 */
+  {
+    const probe = Object.create(ChatViewProviderCtor.prototype);
+    probe._activeId = 'B';
+    let bCancelled = false;
+    let aCancelled = false;
+    probe._runs = Object.create(null);
+    probe._runs.B = { cts: { cancel: function () { bCancelled = true; }, dispose: function () {} },
+      liveText: '', liveReply: 0, liveExtra: 0, startedAt: 0 };
+    /* A 已结束：没有 run。 */
+    probe._stopSession('A');
+    assert.strictEqual(bCancelled, false,
+      'stopping a finished session must NOT cancel the other running session');
+    /* A 正在跑：带 sid 必须精确命中自己。 */
+    probe._runs.A = { cts: { cancel: function () { aCancelled = true; }, dispose: function () {} },
+      liveText: '', liveReply: 0, liveExtra: 0, startedAt: 0 };
+    probe._stopSession('A');
+    assert.strictEqual(aCancelled, true, 'stop with an explicit sid must cancel that session');
+    assert.strictEqual(bCancelled, false, 'stopping A must still leave B untouched');
+    console.log('  PASS  Stop targets only its own session; a finished session cannot cancel another');
+  }
+
   const fs = require('fs');
   const chatJs = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
   const chatCss = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
