@@ -709,46 +709,57 @@ check('a replay event rebuilds the transcript after a reopen or session switch (
     ]
   });
   const kids = els.messages.children;
-  // v1.21.5：历史按轮折叠，一轮问答是一个折叠容器，里面仍是原来的两条气泡
-  assert.strictEqual(kids.length, 1, 'replay wipes the DOM and renders exactly one folded turn');
-  assert.ok(/hist-fold/.test(kids[0].className), 'the turn must be folded');
-  const inner = kids[0].children[1].children;
-  assert.strictEqual(inner.length, 2, 'both bubbles stay in the folded body');
-  assert.strictEqual(inner[0].className, 'msg user');
-  assert.strictEqual(inner[1].className, 'msg assistant');
-  assert.ok(/帮我把配置改成 UTF-8/.test(inner[0].textContent));
-  assert.ok(/已改好/.test(inner[1].textContent));
+  // v1.21.6：历史恢复平铺，问题和答案都展开（只折运行中的过程，见下一条测试）
+  assert.strictEqual(kids.length, 2, 'replay wipes the DOM and renders exactly the history');
+  assert.strictEqual(kids[0].className, 'msg user');
+  assert.strictEqual(kids[1].className, 'msg assistant');
+  assert.ok(/帮我把配置改成 UTF-8/.test(kids[0].textContent));
+  assert.ok(/已改好/.test(kids[1].textContent));
   // 空历史（新对话）也要清屏
   hostMessage({ type: 'replay', items: [] });
   assert.strictEqual(els.messages.children.length, 0, 'an empty history must clear the transcript');
 });
 
-check('folded history opens on click and keeps one fold per turn (v1.21.5)', function () {
-  hostMessage({
-    type: 'replay',
-    items: [
-      { role: 'user', content: '第一轮：帮我看下构建报错' },
-      { role: 'assistant', content: '报错来自旧版依赖。' },
-      { role: 'user', content: '第二轮：那怎么修' },
-      { role: 'assistant', content: '升级到 1.2 即可。' }
-    ]
-  });
-  const folds = els.messages.children.filter(function (c) { return /hist-fold/.test(c.className); });
-  assert.strictEqual(folds.length, 2, 'two user turns must become two folds, not one');
-  folds.forEach(function (f) {
-    assert.strictEqual(f.children[1].hidden, true, 'history starts collapsed');
-    assert.ok(/第一轮|第二轮/.test(f.children[0].textContent), 'the summary shows what was asked');
-  });
-  fire(folds[1].children[0], 'click');
-  assert.strictEqual(folds[1].children[1].hidden, false, 'click opens the second turn');
-  assert.ok(folds[1].classList.contains('open'));
-  assert.strictEqual(folds[0].children[1].hidden, true, 'opening one turn leaves the others alone');
-  fire(folds[1].children[0], 'click');
-  assert.strictEqual(folds[1].children[1].hidden, true, 'click again closes it');
-  // 正在跑的这一轮不能进折叠：replay 之后来的 delta 要新建展开的气泡
-  hostMessage({ type: 'delta', text: '实时输出' });
-  assert.ok(els.messages.children.some(function (c) { return c.className === 'msg assistant'; }),
-    'live output must stay unfolded');
+check('a finished turn folds process segments immediately, answer stays open (v1.21.6)', function () {
+  hostMessage({ type: 'clear' });
+  // 一轮完整过程：用户问 → 思考 → 工具调用 → 工具结果 → 正文 → 完成
+  hostMessage({ type: 'userMessage', text: '把配置改成 UTF-8' });
+  hostMessage({ type: 'thought', text: '先看看当前配置内容' });
+  hostMessage({ type: 'tool', status: 'call', text: 'tool -> readFile {"path":"a.cnf"}' });
+  hostMessage({ type: 'tool', status: 'ok', text: 'encoding=gbk' });
+  hostMessage({ type: 'delta', text: '已改好，编码现在是 UTF-8。' });
+  hostMessage({ type: 'done' });
+
+  const folds = els.messages.children.filter(function (c) { return /proc-fold/.test(c.className); });
+  assert.strictEqual(folds.length, 1, 'one finished turn yields one process fold, immediately');
+  const fold = folds[0];
+  assert.strictEqual(fold.children[1].hidden, true, 'process starts collapsed');
+  assert.ok(/过程/.test(fold.children[0].textContent), 'the fold label explains what it holds');
+  assert.ok(/思考/.test(fold.children[0].textContent) && /工具/.test(fold.children[0].textContent),
+    'the summary counts thought and tool steps');
+  // 思考段和工具段都被搬进折叠体
+  const innerClasses = fold.children[1].children.map(function (c) { return c.className; });
+  assert.ok(innerClasses.some(function (c) { return /seg-thought/.test(c); }), 'thought moved into the fold');
+  assert.ok(innerClasses.some(function (c) { return /seg-tool/.test(c); }), 'tool segments moved in');
+  // 用户问题和答案仍在顶层、展开可见
+  const top = els.messages.children.map(function (c) { return c.className; });
+  assert.ok(top.indexOf('msg user') !== -1, 'the user question stays top-level');
+  assert.ok(top.indexOf('msg assistant') !== -1, 'the answer stays top-level and unfolded');
+  // 点开 / 收起
+  fire(fold.children[0], 'click');
+  assert.strictEqual(fold.children[1].hidden, false, 'click opens the process');
+  assert.ok(fold.classList.contains('open'));
+  fire(fold.children[0], 'click');
+  assert.strictEqual(fold.children[1].hidden, true, 'click again closes it');
+
+  // 出错也算一轮结束：过程照样收起，红色错误提示保持展开
+  hostMessage({ type: 'userMessage', text: '再试一次' });
+  hostMessage({ type: 'thought', text: '想想怎么改' });
+  hostMessage({ type: 'error', text: '连接失败', kind: 'other' });
+  const folds2 = els.messages.children.filter(function (c) { return /proc-fold/.test(c.className); });
+  assert.strictEqual(folds2.length, 2, 'a failed turn also folds its process');
+  assert.ok(els.messages.children.some(function (c) { return c.className === 'msg error'; }),
+    'the error message itself stays unfolded');
 });
 
 check('the input resize grip sits at the top right and actually resizes (v1.21.5)', function () {
