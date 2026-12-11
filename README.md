@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.6-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.7-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.7**：**过程可一键隐藏；API key 进插件设置；消息对齐调整**。
+  - 状态栏新增「隐藏过程 / 显示过程」开关：用户可随时主动把所有思考、工具调用、子任务过程收起，只留问答气泡，方便向上翻看之前任务的回复结果；切换不影响各过程块自身的展开状态，运行中新产生的过程也自动跟随开关。
+  - `win7Agent.apiKey` 作为设置项紧跟 `baseUrl`，改完即时生效，值同样经过字符校验；留空时回退到命令存入的 SecretStorage。明文写进 settings.json 的取舍已在设置说明里注明。
+  - 用户输入的文字靠右对齐；Agent 的过程段右侧留白、整体贴左，与靠右的用户气泡方向相反。
+  - selftest 104 / audit 143 / UI 64 / smoke 全绿。
 - **v1.21.6**：**一轮跑完立即收起思考/工具过程，答案保持展开**。
   - 改为只在**一轮结束时**把该轮的思考段与工具调用段收成一个默认折叠的「过程」块（摘要显示思考字数 / 工具次数），点标题展开或收起；用户问题和最终答案始终展开可见 —— 过程不关心、答案要留在眼前。
   - 撤销 v1.21.5 的历史整轮折叠：重开面板 / 切会话时历史恢复平铺，问题与答案都直接可见（落库历史本就不含思考/工具段，没有可收的过程）。
