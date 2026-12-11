@@ -1006,7 +1006,10 @@ async function replayAsStream(text, emit, token) {
   const value = String(text || '');
   emit({ type: 'start' });
   for (let i = 0; i < value.length; i += STREAM_CHUNK_CHARS) {
-    if (token && token.isCancellationRequested) { return; }
+    /* Stop 必须真的中止这一轮。以前这里静默 return，调用方会把完整正文
+     * 当成功返回、落库、标记「已完成」、队列还继续发下一条——点 Stop 看起来
+     * 没用。改成抛 Cancelled，和 HTTP / 确认弹窗取消走同一条失败路径。 */
+    if (token && token.isCancellationRequested) { throw new Error('Cancelled.'); }
     emit({ type: 'delta', text: value.slice(i, i + STREAM_CHUNK_CHARS) });
     await sleep(STREAM_CHUNK_DELAY_MS);
   }
@@ -1545,6 +1548,7 @@ module.exports = {
   isSubtaskMode,
   confirmWithTimeout,
   confirmTimeoutMs,
+  replayAsStream,
   emitConfirmCancelled,
   CONFIRM_TIMEOUT,
   CONFIRM_CANCELLED,
