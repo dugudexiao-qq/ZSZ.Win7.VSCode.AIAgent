@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.8-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.9-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.9**：**修：粘贴/回填长文后光标看不见；输入框复制、剪切、粘贴交互加固**。
+  - 粘贴长文、@ 补全、定时任务草稿回填、「复制到输入框」等所有 JS 改写输入框内容的路径，改完都会把光标滚动到可视区（隐藏镜像测光标行位置再调 scrollTop），并把焦点交回输入框 —— 不再出现"粘贴完光标消失、以为输入框卡住"。该缺陷自 1.19.3 起就存在。
+  - 补齐光标跟随的行为测试（长文粘贴、选区替换粘贴、草稿回填）与静态断言；复制 / 剪切保持浏览器原生行为不被拦截。
+  - selftest 104 / audit 144 / UI 67 / smoke 全绿。
 - **v1.21.8**：**撤销 API key 明文设置项，密钥恢复只存 SecretStorage（加密）**。
   - v1.21.7 把 `win7Agent.apiKey` 加进了插件设置，值会明文写进 settings.json —— 这不是预期行为。本版移除该设置项，API key 恢复只通过命令面板「设置 API Key」存入 SecretStorage（加密存储）；已存过的密钥不受影响。
   - 其余 v1.21.7 的改动（过程一键隐藏、消息对齐）保留。

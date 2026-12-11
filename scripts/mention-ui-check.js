@@ -29,6 +29,15 @@ function makeEl(id) {
     scrollTop: 0,
     scrollHeight: 0,
     clientHeight: 0,
+    clientWidth: 400,
+    /* caretIntoView 用隐藏镜像的 offsetHeight 测光标行高度；桩里默认按
+     * 文本行数 * 行高算，测试可覆盖成固定值来精确断言滚动。 */
+    _lineHeight: 18,
+    get offsetHeight() {
+      if (this._offsetHeight !== undefined) { return this._offsetHeight; }
+      const lines = String(this.textContent || '').split('\n').length;
+      return lines * this._lineHeight;
+    },
     style: {},
     children: [],
     _handlers: {},
@@ -52,7 +61,8 @@ function makeEl(id) {
     setAttribute: function (k, v) { this['attr_' + k] = v; },
     removeAttribute: function () {},
     getAttribute: function (k) { return this['attr_' + k]; },
-    focus: function () {},
+    _focusCalls: 0,
+    focus: function () { this._focusCalls = (this._focusCalls || 0) + 1; },
     blur: function () {},
     closest: function () { return null; },
     querySelector: function () { return null; },
@@ -129,6 +139,7 @@ const windowStub = {
   setTimeout: setTimeout,
   clearTimeout: clearTimeout,
   MarkdownLite: null,
+  getComputedStyle: function () { return { lineHeight: '18px', width: '400px' }; },
   matchMedia: function () { return { matches: false, addListener: function () {} }; }
 };
 
@@ -308,6 +319,60 @@ check('paste event inserts clipboard text at the caret (v1.7.9 paste fix)', func
     clipboardData: { getData: function () { return '贴进来的文字'; } }
   });
   assert.strictEqual(input.value, '前贴进来的文字后', 'paste must insert at the caret');
+});
+
+check('pasting a long text scrolls the caret into view and keeps focus (v1.21.9)', function () {
+  /* 用户报告：粘贴长文后光标看不见。根因是 JS 写 value 后浏览器不会把
+   * textarea 滚到 selectionStart 那一行。修法：caretIntoView 用镜像测光标
+   * y，再设 scrollTop。这里让内容高度远大于可视高度，钉住滚动行为。 */
+  input.value = '';
+  input.selectionStart = input.selectionEnd = 0;
+  input.scrollTop = 0;
+  input.scrollHeight = 4000;
+  input.clientHeight = 40;
+  input._focusCalls = 0;
+  const long = Array.from({ length: 100 }, function (_, i) { return '第' + i + '行内容'; }).join('\n');
+  fire(input, 'paste', {
+    preventDefault: function () {},
+    clipboardData: { getData: function () { return long; }, items: [] }
+  });
+  assert.strictEqual(input.value, long, 'the full text must be inserted');
+  assert.strictEqual(input.selectionStart, long.length, 'caret sits at the end of the pasted text');
+  assert.ok(input.scrollTop > 0, 'the textarea must scroll so the caret is visible, not stay at top');
+  assert.ok(input._focusCalls >= 1, 'focus must return to the input after paste');
+  /* 复原，别影响后续用例 */
+  input.scrollHeight = 0;
+  input.clientHeight = 0;
+});
+
+check('paste replaces the selected text and keeps the caret after it (v1.21.9)', function () {
+  /* 有内容时先选中一段再粘贴：应当替换选区，而不是插到末尾或另起一行。 */
+  input.value = '前缀选中部分后缀';
+  input.selectionStart = 2;
+  input.selectionEnd = 6; /* 选中「选中部分」 */
+  input.scrollHeight = 0;
+  input.clientHeight = 0;
+  fire(input, 'paste', {
+    preventDefault: function () {},
+    clipboardData: { getData: function () { return '新'; }, items: [] }
+  });
+  assert.strictEqual(input.value, '前缀新后缀', 'paste must replace the selection');
+  assert.strictEqual(input.selectionStart, 3, 'caret sits right after the inserted text');
+  assert.strictEqual(input.selectionEnd, 3);
+});
+
+check('prefill of a long draft also scrolls the caret into view (v1.21.9)', function () {
+  /* 定时任务草稿 / 「复制到输入框」回填长文后同样要看到光标。 */
+  input.scrollTop = 0;
+  input.scrollHeight = 4000;
+  input.clientHeight = 40;
+  const draft = Array.from({ length: 100 }, function (_, i) { return '草稿行' + i; }).join('\n');
+  hostMessage({ type: 'prefill', text: draft });
+  assert.strictEqual(input.value, draft);
+  assert.strictEqual(input.selectionStart, draft.length, 'caret at end after prefill');
+  assert.ok(input.scrollTop > 0, 'prefill must scroll the caret into view too');
+  input.scrollHeight = 0;
+  input.clientHeight = 0;
 });
 
 check('a fenced code block gets a copy button outside the pre box (v1.20.3)', function () {
