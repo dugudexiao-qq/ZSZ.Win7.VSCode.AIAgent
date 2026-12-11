@@ -373,7 +373,8 @@ async function main() {
   const ext = require('../extension');
   await ext.activate(context);
 
-  assert.strictEqual(Object.keys(commands).length, 27, 'all 27 commands must be registered (v1.18.1 adds manageWorkspaceRules)');
+  assert.strictEqual(Object.keys(commands).length, 28, 'all 28 commands must be registered (v1.23.0 adds manageSessionLessons)');
+  assert.ok(commands['win7Agent.manageSessionLessons'], 'the session-lesson manager command must be registered (v1.23.0)');
   assert.ok(commands['win7Agent.importImage'], 'the image import command must be registered');
   assert.ok(commands['win7Agent.checkUpdate'], 'the update-check command must be registered');
   assert.ok(registeredProvider, 'webview provider must be registered');
@@ -539,6 +540,33 @@ async function main() {
     const after = registeredProvider._sessionItems().filter(function (s) { return s.id === aId; })[0];
     assert.strictEqual(after.unreadDone, false, 'switching to it must clear the unread flag');
     console.log('  PASS  a session finishing in the background is flagged, and cleared when switched to');
+  }
+
+  /* v1.23.0：会话级经验只属于当前对话，跟着会话对象走。 */
+  {
+    registeredProvider.newSession();
+    const aId = registeredProvider._activeId;
+    const added = registeredProvider.addSessionLesson(aId, '本对话注释都用中文');
+    assert.strictEqual(added.ok, true, 'adding a session lesson must succeed');
+    assert.strictEqual(registeredProvider._sessionLessons(aId).length, 1);
+
+    registeredProvider.newSession();
+    const bId = registeredProvider._activeId;
+    assert.notStrictEqual(bId, aId, 'a new session must be a different conversation');
+    assert.strictEqual(registeredProvider._sessionLessons(bId).length, 0,
+      'a new conversation must NOT inherit the other conversation\'s lessons');
+    /* 回到 A，经验还在（存在会话对象里，不是全局）。 */
+    registeredProvider.switchSession(aId);
+    assert.strictEqual(registeredProvider._sessionLessons(aId).length, 1,
+      'switching back must restore that conversation\'s lessons');
+    assert.ok(/本对话注释都用中文/.test(registeredProvider._sessionLessons(aId)[0].text));
+
+    /* 删除 A：会话连同它的经验一起消失，B 不受影响。 */
+    registeredProvider.deleteSession(aId);
+    assert.strictEqual(registeredProvider._findSession(aId), null, 'deleting the session must remove it');
+    assert.strictEqual(registeredProvider._sessionLessons(bId).length, 0,
+      'the other conversation must be untouched by the deletion');
+    console.log('  PASS  session lessons are isolated per conversation and vanish when it is deleted');
   }
 
   /* v1.20.1：两个 VS Code 窗口开不同工作区时，会话不能互相串。

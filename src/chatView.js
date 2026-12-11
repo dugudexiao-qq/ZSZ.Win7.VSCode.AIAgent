@@ -7,6 +7,8 @@ const runtime = require('./runtime');
 const { runAgent, historyLimit, contextCharLimit, takeRecent } = require('./agent');
 const compact = require('./compact');
 const snapLib = require('./snapshots');
+/* v1.23.0：会话级经验复用 lessonsLib 的归一化与字符预算。 */
+const lessonsLib = require('./lessons');
 const fileIndex = require('./fileIndex');
 const failure = require('./failure');
 const schedulerLib = require('./scheduler');
@@ -113,6 +115,8 @@ class ChatViewProvider {
       title: '新对话',
       updatedAt: Date.now(),
       history: [],
+      /* v1.23.0：会话级经验（用户手写、只在本对话生效）。 */
+      lessons: [],
       /* v1.20.0：后台跑完但用户还没切过来看。
        * 用户在 B 会话里忙着，A 会话跑完了 —— 不提示的话他不会知道，
        * 可能一直等，或者以为 A 被中断了。切到 A 就清掉（看过了）。 */
@@ -125,6 +129,107 @@ class ChatViewProvider {
       if (this._sessions[i].id === id) { return this._sessions[i]; }
     }
     return null;
+  }
+
+  /* ---- 会话级经验（v1.23.0）----
+   * 用户手动设置、只在本对话生效。存在会话对象自己的 lessons 字段里，
+   * 所以切换/新建对话不会带上、删除对话随之消失、冷启动能恢复。
+   * 复用 lessonsLib 的归一化与 12000 字符预算，和自动经验同一套结构。 */
+  _sessionLessons(sid) {
+    const s = this._findSession(sid || this._activeId);
+    return s ? lessonsLib.normalizeLessons(s.lessons) : [];
+  }
+
+  addSessionLesson(sid, text) {
+    const s = this._findSession(sid || this._activeId);
+    if (!s) { return { ok: false, message: '会话不存在' }; }
+    const clean = lessonsLib.sanitizeLessonText(text);
+    if (!clean) { return { ok: false, message: '经验内容为空' }; }
+    /* 时间戳 + 随机后缀做 id：用户可能加多条内容相近的经验，不该互相覆盖。 */
+    const id = 'session-' + Date.now().toString(36) + '-' +
+      Math.floor(Math.random() * 1e4).toString(36);
+    const next = lessonsLib.addLesson(s.lessons, { id: id, text: clean });
+    s.lessons = next;
+    this._saveSessions();
+    this.postState();
+    return { ok: true, text: clean, count: next.length };
+  }
+
+  removeSessionLesson(sid, index) {
+    const s = this._findSession(sid || this._activeId);
+    if (!s) { return { ok: false }; }
+    const list = lessonsLib.normalizeLessons(s.lessons);
+    if (index < 0 || index >= list.length) { return { ok: false, count: list.length }; }
+    list.splice(index, 1);
+    s.lessons = list;
+    this._saveSessions();
+    this.postState();
+    return { ok: true, count: list.length };
+  }
+
+  clearSessionLessons(sid) {
+    const s = this._findSession(sid || this._activeId);
+    if (!s) { return { ok: false }; }
+    s.lessons = [];
+    this._saveSessions();
+    this.postState();
+    return { ok: true, count: 0 };
+  }
+
+  /* 管理菜单：列出本对话经验（点一条删除）、新增、清空。
+   * 命令面板入口不带 sid 时用 _activeId；面板菜单入口会带当前会话 id。 */
+  async manageSessionLessons(sid) {
+    const appName = runtime.getExtensionInfo().name;
+    const targetSid = String(sid || this._activeId || '');
+    const list = this._sessionLessons(targetSid);
+    const items = list.map(function (lesson, index) {
+      return {
+        label: lesson.text,
+        description: '本对话 · 点选删除',
+        lessonIndex: index
+      };
+    });
+    if (!list.length) {
+      items.push({ label: '$(info) 本对话还没有经验', description: '点下方「添加一条」给当前对话记一条要求' });
+    }
+    items.push({ label: '$(add) 添加一条本对话经验', description: '只在当前对话生效，换对话不带过去', action: 'add' });
+    if (list.length) {
+      items.push({ label: '$(trash) 清空本对话经验', description: '只清当前对话的，不影响长期要求与自动经验', action: 'clear' });
+    }
+    const pick = await vscode.window.showQuickPick(items, {
+      placeHolder: '本对话经验 ' + list.length + ' 条（仅当前对话生效）｜点一条删除，或添加新的一条'
+    });
+    if (!pick) { return; }
+    if (pick.lessonIndex !== undefined) {
+      const answer = await vscode.window.showWarningMessage(
+        '删除这条本对话经验？\n\n' + pick.label, { modal: true }, '删除');
+      if (answer === '删除') {
+        this.removeSessionLesson(targetSid, pick.lessonIndex);
+        vscode.window.showInformationMessage(appName + ': 已删除一条本对话经验。');
+      }
+      return;
+    }
+    if (pick.action === 'add') {
+      const text = await vscode.window.showInputBox({
+        prompt: '输入一条只在本对话生效的经验/要求（例：本对话里注释都用中文）',
+        placeHolder: '一句话说清要 AI 在当前对话里怎么做',
+        ignoreFocusOut: true
+      });
+      if (text === undefined || !text.trim()) { return; }
+      const saved = this.addSessionLesson(targetSid, text);
+      if (saved.ok) {
+        vscode.window.showInformationMessage(appName + ': 已记下本对话经验（共 ' + saved.count + ' 条）。');
+      }
+      return;
+    }
+    if (pick.action === 'clear') {
+      const answer = vscode.window.showWarningMessage(
+        '清空当前对话的全部经验？长期要求与自动经验不受影响。', { modal: true }, '清空');
+      if (answer === '清空') {
+        this.clearSessionLessons(targetSid);
+        vscode.window.showInformationMessage(appName + ': 本对话经验已清空。');
+      }
+    }
   }
 
   /* 某个会话的失败追踪表（懒创建）。会话之间互不干扰，避免 A 会话的报错
@@ -144,7 +249,9 @@ class ChatViewProvider {
       type: 'sessions',
       items: this._sessionItems(),
       activeId: this._activeId,
-      count: this._history.length
+      count: this._history.length,
+      /* v1.23.0：会话切换必发 sessions，带当前会话经验数让菜单按钮跟着刷新。 */
+      sessionLessonCount: this._sessionLessons(this._activeId).length
     }, true);
   }
 
@@ -408,6 +515,7 @@ class ChatViewProvider {
           '<button id="keybtn" class="menu-item" title="设置或更换 API Key">设置 API Key</button>' +
           '<button id="rules" class="menu-item" title="管理长期要求">长期要求 (0)</button>' +
           '<button id="lessons" class="menu-item" title="查看/删除自动总结的经验">经验记忆 (0)</button>' +
+          '<button id="sessionLessons" class="menu-item" title="手动设置只在本对话生效的经验">本对话经验 (0)</button>' +
           '<button id="profiles" class="menu-item" title="多套模型配置一键切换">模型配置</button>' +
           '<div class="menu-sep"></div>' +
           '<button id="panelbtn" class="menu-item" title="在编辑器区域打开独立聊天窗">在新面板打开</button>' +
@@ -663,6 +771,7 @@ class ChatViewProvider {
       ruleCount: summary.total,
       memoryCount: summary.memoryCount,
       lessonCount: summary.lessonCount,
+      sessionLessonCount: this._sessionLessons(this._activeId).length,
       autoLearn: summary.autoLearn,
       readOnly: summary.constraints.readOnly,
       sessions: this._sessionItems(),
@@ -1100,6 +1209,8 @@ class ChatViewProvider {
       case 'lessons':
         vscode.commands.executeCommand('win7Agent.manageLessons');
         break;
+      case 'sessionLessons':
+        return this.manageSessionLessons(String(msg.sid || ''));
       case 'profiles':
         vscode.commands.executeCommand('win7Agent.switchProfile');
         break;
@@ -1439,7 +1550,10 @@ class ChatViewProvider {
         memoryRules: runtime.getMemoryRules(),
         workspaceRules: runtime.getWorkspaceRules(),
         projectRules: runtime.getProjectRules(),
-        lessons: runtime.getLessons()
+        lessons: runtime.getLessons(),
+        /* v1.23.0：会话级经验跟着这一轮的 sid 走，不读 _activeId ——
+         * 后台会话 A 跑到一半时用户切到 B，A 这轮仍该带 A 自己的经验。 */
+        sessionLessons: this._sessionLessons(ctx.sid)
       },
       autoLearn: ctx.config.autoLearn,
       /* 跨轮复用同一份失败追踪表，让「上一轮报错、这一轮才修好」也能

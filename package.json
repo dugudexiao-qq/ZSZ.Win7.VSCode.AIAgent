@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.22.1",
+  "version": "1.23.0",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -58,6 +58,7 @@
     "onCommand:win7Agent.manageRules",
     "onCommand:win7Agent.manageWorkspaceRules",
     "onCommand:win7Agent.manageLessons",
+    "onCommand:win7Agent.manageSessionLessons",
     "onCommand:win7Agent.showPrompt",
     "onCommand:win7Agent.importFile",
     "onCommand:win7Agent.importImage",
@@ -158,6 +159,11 @@
       {
         "command": "win7Agent.manageLessons",
         "title": "管理自动总结的经验 (Manage Auto-Lessons)",
+        "category": "ZSZ.Win7.VSCode.AIAgent"
+      },
+      {
+        "command": "win7Agent.manageSessionLessons",
+        "title": "本对话经验：设置/删除 (Session Lessons)",
         "category": "ZSZ.Win7.VSCode.AIAgent"
       },
       {

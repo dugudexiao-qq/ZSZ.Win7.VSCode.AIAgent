@@ -429,7 +429,10 @@ function normalizeSessions(raw) {
       id: String(s.id),
       title: title || '新对话',
       updatedAt: Number(s.updatedAt) || 0,
-      history: history
+      history: history,
+      /* v1.23.0：会话级经验（用户手写、只在本对话生效）。复用 lessonsLib 的
+       * 结构与字符预算；老会话没有这个字段时归一化成空数组。 */
+      lessons: lessonsLib.normalizeLessons(s.lessons)
     });
   });
   return { activeId: String(src.activeId || ''), items: items.slice(0, MAX_SESSIONS) };
@@ -544,11 +547,14 @@ const SAVE_COALESCE_MS = 200;
 function sessionFingerprint(item) {
   const history = Array.isArray(item.history) ? item.history : [];
   const last = history.length ? history[history.length - 1] : null;
+  /* v1.23.0：把会话级经验纳入指纹，否则只改经验时旧指纹不变会被跳过落盘。 */
+  const lessons = Array.isArray(item.lessons) ? item.lessons : [];
   return [
     String(item.title || ''),
     Number(item.updatedAt) || 0,
     history.length,
-    last ? String(last.role || '') + ':' + String(last.content || '').length : '-'
+    last ? String(last.role || '') + ':' + String(last.content || '').length : '-',
+    lessons.map(function (l) { return String(l.id || '') + ':' + String(l.text || ''); }).join('~')
   ].join('|');
 }
 

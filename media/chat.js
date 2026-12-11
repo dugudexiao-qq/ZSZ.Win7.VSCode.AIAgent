@@ -41,6 +41,7 @@
   var authorBtn = document.getElementById('author');
   var rulesBtn = document.getElementById('rules');
   var lessonsBtn = document.getElementById('lessons');
+  var sessionLessonsBtn = document.getElementById('sessionLessons');
   var profilesBtn = document.getElementById('profiles');
   var schedBtn = document.getElementById('schedbtn');
   var attachEl = document.getElementById('attachments');
@@ -2023,6 +2024,11 @@
   if (lessonsBtn) {
     lessonsBtn.addEventListener('click', function () { vscode.postMessage({ type: 'lessons' }); });
   }
+  if (sessionLessonsBtn) {
+    sessionLessonsBtn.addEventListener('click', function () {
+      vscode.postMessage({ type: 'sessionLessons', sid: activeSessionId });
+    });
+  }
   if (profilesBtn) {
     profilesBtn.addEventListener('click', function () { vscode.postMessage({ type: 'profiles' }); });
   }
@@ -2821,6 +2827,11 @@
           lessonsBtn.title = '工具报错后被修好时自动总结的经验 ' + (msg.lessonCount || 0) +
             ' 条（' + (msg.autoLearn ? '自动学习已开启' : '自动学习已关闭') + '；点开可查看或删除）';
         }
+        if (sessionLessonsBtn) {
+          sessionLessonsBtn.textContent = '本对话经验 (' + (msg.sessionLessonCount || 0) + ')';
+          sessionLessonsBtn.title = '手动设置、只在本对话生效的经验 ' + (msg.sessionLessonCount || 0) +
+            ' 条（换对话不带过去；点开可添加或删除）';
+        }
         rulesBtn.title = '长期通用要求 ' + (msg.ruleCount || 0) + ' 条（其中记忆 ' +
           (msg.memoryCount || 0) + ' 条）｜Shell ' + (msg.allowShell ? '开' : '关') +
           '｜超时 ' + msg.timeoutSec + ' s';
@@ -3184,6 +3195,12 @@
         // activeId 变了才换屏幕；同一会话只刷新下拉列表（避免误清屏）。
         switchScreen(msg.activeId, msg.count || 0, false);
         renderSessionList(msg.items, msg.activeId);
+        /* v1.23.0：本对话经验数跟着会话走，切到哪个对话就显示哪个的。 */
+        if (sessionLessonsBtn && msg.sessionLessonCount !== undefined) {
+          sessionLessonsBtn.textContent = '本对话经验 (' + (msg.sessionLessonCount || 0) + ')';
+          sessionLessonsBtn.title = '手动设置、只在本对话生效的经验 ' + (msg.sessionLessonCount || 0) +
+            ' 条（换对话不带过去；点开可添加或删除）';
+        }
         break;
       /* v1.18.0：别的会话在后台有动静。这里只做两件事：
        *  ① 收到 done 时把列表刷新一下（那个会话的运行中标记该消失了）；

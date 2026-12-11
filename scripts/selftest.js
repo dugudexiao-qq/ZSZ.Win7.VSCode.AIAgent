@@ -874,6 +874,33 @@ try {
     assert.strictEqual(blind.length, 4, 'with no context every lesson must be kept');
   });
 
+  /* ---- 会话级经验（v1.23.0） ---- */
+  check('session lessons render in their own always-on prompt section', function () {
+    const rules = require('../src/rules');
+    const sessionLessons = [
+      { id: 'session-a', text: '本对话注释一律用中文' },
+      { id: 'session-b', text: '本对话禁止改动 test 目录' }
+    ];
+    const withSession = rules.compileSystemPrompt({
+      basePrompt: 'BASE',
+      lessons: [{ id: 'encoding', text: '自动经验：乱码用 UTF8' }],
+      sessionLessons: sessionLessons,
+      constraints: {}
+    });
+    assert.ok(/本对话经验/.test(withSession), 'session lessons must get a distinct section');
+    assert.ok(withSession.indexOf('本对话注释一律用中文') !== -1, 'session lesson text must be injected');
+    assert.ok(withSession.indexOf('本对话禁止改动 test 目录') !== -1, 'every session lesson must be injected (no topic filtering)');
+    /* 独立成段：本对话经验段要排在全局自动经验段之后、且两者都在。 */
+    assert.ok(withSession.indexOf('自动经验：乱码用 UTF8') !== -1, 'global auto-lessons must stay too');
+    const sessionAt = withSession.indexOf('本对话经验');
+    const autoAt = withSession.indexOf('经验教训（历次执行中自动总结');
+    assert.ok(sessionAt > autoAt, 'session section must come after the auto-lesson section');
+
+    /* 没有会话经验时不能留出空段。 */
+    const without = rules.compileSystemPrompt({ basePrompt: 'BASE', sessionLessons: [], constraints: {} });
+    assert.ok(!/本对话经验（仅当前对话生效/.test(without), 'no empty session section when there are none');
+  });
+
   /* ---- 图片识别（v1.17.0） ---- */
   check('image magic bytes are trusted over the file extension', function () {
     const vision = require('../src/vision');
@@ -1517,8 +1544,9 @@ try {
     assert.strictEqual(props['win7Agent.constraints.deniedTools'].default.indexOf('runCommand'), -1, 'runCommand must not be blacklisted by default');
     const factoryRules = props['win7Agent.defaultRules'].default.join('\n');
     assert.ok(!/不修改任何文件|默认只做解释和建议/.test(factoryRules), 'factory rules must NOT forbid writing files');
-    assert.strictEqual(manifest.contributes.commands.length, 27);
+    assert.strictEqual(manifest.contributes.commands.length, 28);
     const ids = manifest.contributes.commands.map(function (c) { return c.command; });
+    assert.ok(ids.indexOf('win7Agent.manageSessionLessons') !== -1, 'session-lesson manager command must exist (v1.23.0)');
     assert.ok(ids.indexOf('win7Agent.switchProfile') !== -1, 'model-profile switcher command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleShellConfirm') !== -1, 'shell-confirmation toggle command must exist');
     assert.ok(ids.indexOf('win7Agent.toggleSubtaskMode') !== -1, 'subtask-mode toggle command must exist');

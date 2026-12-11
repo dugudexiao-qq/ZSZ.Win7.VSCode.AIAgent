@@ -89,8 +89,13 @@ const PLAN_CHANGE_ORDER_SECTION =
   '- 固定顺序：**先 change 申请，再调用写工具**。change 就是「这一步要改什么」的确认，' +
   '写入已经授权（可写）就直接落盘，不会再弹确认窗——change 申请是计划阶段的把关，不是重复的弹窗。';
 
+/* 会话级经验（v1.23.0）：用户手动设置、只在当前对话生效。与"历次自动总结"的
+ * 经验分开成段，好让模型知道这些是当前这场对话里特别交代的、必须一直遵守。 */
+const SESSION_LESSON_HEADER =
+  '## 本对话经验（仅当前对话生效，用户明确要求，逐条遵守）';
+
 const PRIORITY_SECTION =
-  '## 优先级\n运行约束 > 长期通用要求（含经验教训）> 系统提示词 > 当前消息。若用户当前消息与长期通用要求或经验教训冲突，以长期通用要求为准并说明冲突。';
+  '## 优先级\n运行约束 > 长期通用要求（含经验教训与本对话经验）> 系统提示词 > 当前消息。若用户当前消息与长期通用要求或经验教训冲突，以长期通用要求为准并说明冲突。';
 
 module.exports = {
   TOOLS_SECTION: TOOLS_SECTION,
@@ -100,5 +105,6 @@ module.exports = {
   PLAN_READONLY_SECTION: PLAN_READONLY_SECTION,
   PLAN_ON_SECTION: PLAN_ON_SECTION,
   PLAN_CHANGE_ORDER_SECTION: PLAN_CHANGE_ORDER_SECTION,
+  SESSION_LESSON_HEADER: SESSION_LESSON_HEADER,
   PRIORITY_SECTION: PRIORITY_SECTION
 };
