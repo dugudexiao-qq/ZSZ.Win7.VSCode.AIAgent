@@ -1469,6 +1469,23 @@ async function main() {
         'a silent return in playback would let Stop look ignored');
     });
 
+    await test('history replay folds finished turns; resize grip sits at top right (v1.21.5)', function () {
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+      const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+      /* replay 必须走统一的折叠渲染，不能在 switch 里再散一份平铺逻辑。 */
+      assert.ok(/function replayHistory\(items\)/.test(chat));
+      assert.ok(/case 'replay':[\s\S]{0,700}replayHistory\(msg\.items\)/.test(chat),
+        'the replay case must delegate to the folding renderer');
+      assert.ok(/body\.hidden = true[\s\S]{0,300}head\.addEventListener\('click'/.test(chat),
+        'history folds must start collapsed and be clickable');
+      assert.ok(/id="inputResizer"/.test(view), 'the composer needs a dedicated resize grip');
+      assert.ok(/textarea#input\s*\{[^}]*resize:\s*none/.test(css),
+        'the native bottom-right resize handle must stay disabled');
+      assert.ok(/\.input-resizer\s*\{[^}]*right:\s*2px/.test(css),
+        'the custom grip must be anchored at the top right');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了

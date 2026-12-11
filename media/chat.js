@@ -238,20 +238,23 @@
   /* 回合分割线：一次完整回答结束后，下一条用户消息之前插一条横线，
    * 让「上一轮到此结束、下面是新的一问」有明确的视觉停顿。只在已有内容、
    * 且上一条不是分割线时插入，重放历史时同样生效。 */
-  function addTurnDivider() {
-    if (!messagesEl.firstChild) { return; }
-    var last = messagesEl.lastChild;
+  function addTurnDivider(container) {
+    var host = container || messagesEl;
+    if (!host.firstChild) { return; }
+    var last = host.lastChild;
     if (last && last.classList && last.classList.contains('divider')) { return; }
     var el = document.createElement('div');
     el.className = 'msg divider';
     el.setAttribute('role', 'separator');
-    messagesEl.appendChild(el);
+    host.appendChild(el);
   }
 
   /* badge：气泡左上角的小角标（目前用于「定时 02:00」）。文本放进子节点
    * 而不是直接 el.textContent，否则设置 textContent 会把角标一起清掉。 */
-  function addMessage(role, text, badge) {
-    if (role === 'user') { addTurnDivider(); }
+  /* container 只给历史折叠用：历史气泡装进折叠体，不直接平铺在消息区。
+   * 传空时行为完全不变，实时消息仍走老路径。 */
+  function addMessage(role, text, badge, container) {
+    if (role === 'user') { addTurnDivider(container); }
     var el = document.createElement('div');
     el.className = 'msg ' + role;
     if (role === 'assistant' || role === 'error') {
@@ -268,9 +271,71 @@
     } else {
       el.textContent = text;
     }
-    messagesEl.appendChild(el);
+    (container || messagesEl).appendChild(el);
     scrollDown();
     return el;
+  }
+
+  /* v1.21.5：已落库的历史按「一轮问答」折成一行摘要。目的是快速上拉扫历史：
+   * 一屏能看到的轮数从三五轮变成十几轮，想细看哪轮再点开。
+   * 摘要取用户第一问，按码位截断（不切坏 emoji 的代理对）。 */
+  function addHistoryFold(summary) {
+    var el = document.createElement('div');
+    el.className = 'msg fold hist-fold';
+
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'fold-head';
+    head.title = '点击展开 / 收起这一轮历史对话';
+
+    var caret = document.createElement('span');
+    caret.className = 'fold-caret';
+    caret.textContent = '▸';
+
+    var label = document.createElement('span');
+    label.className = 'fold-label';
+    var flat = String(summary === undefined || summary === null ? '' : summary).replace(/\s+/g, ' ').trim();
+    var chars = Array.from(flat);
+    var shortLabel = '';
+    for (var ci = 0; ci < chars.length && ci < 80; ci++) { shortLabel += chars[ci]; }
+    label.textContent = chars.length ? (chars.length > 80 ? shortLabel + '…' : flat) : '（空消息）';
+
+    head.appendChild(caret);
+    head.appendChild(label);
+
+    var body = document.createElement('div');
+    body.className = 'hist-fold-body';
+    body.hidden = true;
+
+    head.addEventListener('click', function () {
+      var open = body.hidden;
+      body.hidden = !open;
+      caret.textContent = open ? '▾' : '▸';
+      el.classList.toggle('open', open);
+      if (open) { scrollDown(); }
+    });
+
+    el.appendChild(head);
+    el.appendChild(body);
+    messagesEl.appendChild(el);
+    return body;
+  }
+
+  /* v1.21.5：历史回放从消息分发里抽出来，里面按 user 分组折叠。
+   * 当前正在跑的这一轮不在这里 —— 实时 delta 仍新建展开的气泡。 */
+  function replayHistory(items) {
+    messagesEl.innerHTML = '';
+    currentBubble = null;
+    currentRaw = '';
+    attachments = [];
+    renderAttachments();
+    var group = null;
+    (items || []).forEach(function (it) {
+      var role = it.role === 'assistant' ? 'assistant' : 'user';
+      if (role === 'user') { group = addHistoryFold(it.content); }
+      addMessage(role, it.content || '', it.scheduled ? scheduleBadge(it.scheduled) : '', group);
+    });
+    scrollDownForce();
   }
 
   /* v1.18.3：可折叠的提示行。
@@ -2810,16 +2875,8 @@
         // The host rebuilt (panel reopened) or switched the session: wipe the
         // transcript and re-render the persisted history so the conversation
         // is not lost with the old DOM. Long imports arrive pre-truncated.
-        messagesEl.innerHTML = '';
-        currentBubble = null;
-        currentRaw = '';
-        attachments = [];
-        renderAttachments();
-        (msg.items || []).forEach(function (it) {
-          addMessage(it.role === 'assistant' ? 'assistant' : 'user', it.content || '',
-            it.scheduled ? scheduleBadge(it.scheduled) : '');
-        });
-        scrollDownForce();
+        // v1.21.5：历史按轮折叠，实现抽到 replayHistory，别堆在 switch 里。
+        replayHistory(msg.items);
         break;
       case 'attachment':
         upsertAttachment(msg.item);
@@ -3056,6 +3113,47 @@
   /* Normalize the composer before the first host message arrives: an empty
    * attachment bar must be invisible even if the markup forgot the attribute. */
   renderAttachments();
+
+  /* v1.21.5：右上角把手接管输入框缩放。原生 resize 手柄钉在右下角，
+   * 输入框贴着面板底部时几乎没法往下拖；把手在右上，往上拖就是增高。
+   * 拖的是输入框自身的高度，不动会话状态，也不发消息给宿主。 */
+  function initInputResizer() {
+    var grip = document.getElementById('inputResizer');
+    if (!grip || !inputEl) { return; }
+    var startY = 0;
+    var startH = 0;
+    var dragging = false;
+
+    function onMove(e) {
+      if (!dragging) { return; }
+      var y = (e && typeof e.clientY === 'number') ? e.clientY : startY;
+      var viewport = window.innerHeight || 600;
+      var max = Math.max(120, Math.round(viewport * 0.6));
+      var next = Math.min(max, Math.max(64, startH - (y - startY)));
+      inputEl.style.height = next + 'px';
+      if (e && e.preventDefault) { e.preventDefault(); }
+    }
+
+    function onUp() {
+      if (!dragging) { return; }
+      dragging = false;
+      grip.classList.remove('dragging');
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    }
+
+    grip.addEventListener('mousedown', function (e) {
+      if (e && e.preventDefault) { e.preventDefault(); }
+      dragging = true;
+      startY = (e && typeof e.clientY === 'number') ? e.clientY : 0;
+      var rect = inputEl.getBoundingClientRect();
+      startH = (rect && rect.height) || 72;
+      grip.classList.add('dragging');
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  }
+  initInputResizer();
 
   vscode.postMessage({ type: 'ready' });
 }());

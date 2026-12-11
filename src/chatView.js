@@ -479,7 +479,13 @@ class ChatViewProvider {
       '<div class="composer">\n' +
       '  <div id="queue" class="queue" hidden></div>\n' +
       '  <div id="attachments" class="attach-bar" hidden aria-label="已导入的文件"></div>\n' +
-      '  <textarea id="input" rows="3" placeholder="输入消息；上一条未完成时可直接继续输入，Ctrl+Enter 发送并暂存"></textarea>\n' +
+      '  <div class="input-wrap">\n' +
+      '    <textarea id="input" rows="3" placeholder="输入消息；上一条未完成时可直接继续输入，Ctrl+Enter 发送并暂存"></textarea>\n' +
+      /* textarea 原生 resize 手柄固定在右下角，和「输入区贴在面板底部」的
+       * 布局相冲：往下拖没地方去，想放大反而要往上。改成右上角的小把手，
+       * 纯 CSS 画斜纹，不赌 Win7 字体里有没有对应符号。 */
+      '    <button id="inputResizer" class="input-resizer" type="button" title="按住上下拖动，调整输入框高度" aria-label="调整输入框高度"></button>\n' +
+      '  </div>\n' +
       '  <div class="row"><button id="send" class="primary">Send</button><button id="stop" disabled>Stop</button>' +
         '<button id="schedbtn" title="定时发送：把输入框里的内容排到指定时间执行（内网错峰、夜里跑批）">定时</button>' +
         '<button id="importbtn" title="导入文件作为本轮上下文">Import</button>' +
