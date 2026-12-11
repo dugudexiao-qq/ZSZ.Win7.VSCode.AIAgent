@@ -1298,6 +1298,29 @@ async function main() {
         'a lone image filename must not be pasted as text');
     });
 
+    await test('caret follows the text after every JS value write; native copy/cut untouched (v1.21.9)', function () {
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      /* 光标可见性：必须有镜像测量函数，且所有写 value 后移动光标的路径都要调它。 */
+      assert.ok(/function caretIntoView\(\)/.test(chat), 'a caret-into-view helper must exist');
+      assert.ok(/mirror\.offsetHeight/.test(chat), 'it must measure the caret line via a mirror');
+      assert.ok(/el\.scrollTop\s*=/.test(chat), 'it must actually scroll the textarea');
+
+      /* 粘贴插入路径：focus + 光标跟随都要在写 value 之后调用。 */
+      const insBody = chat.slice(chat.indexOf('function insertTextAtCaret'), chat.indexOf('function insertTextAtCaret') + 900);
+      assert.ok(/setSelectionRange[\s\S]{0,120}caretIntoView\(\)/.test(insBody),
+        'pasting must bring the caret into view right after placing it');
+      assert.ok(/inputEl\.focus\(\)/.test(insBody), 'pasting must return focus to the input');
+
+      /* 回填路径统一走 fillInput，里面也要跟随光标。 */
+      const fill = chat.slice(chat.indexOf('function fillInput'), chat.indexOf('function fillInput') + 400);
+      assert.ok(/caretIntoView\(\)/.test(fill), 'the shared fill helper must keep the caret visible');
+
+      /* 复制 / 剪切保持浏览器原生行为：绝不能 preventDefault 拦截这两个事件，
+       * 否则有内容时用户选区复制/剪切会「没反应」。 */
+      assert.ok(!/addEventListener\('copy'/.test(chat) && !/addEventListener\('cut'/.test(chat),
+        'copy/cut must stay native — intercepting them breaks selection copy/cut');
+    });
+
     await test('sessions are partitioned per workspace, never shared between windows (v1.20.1)', function () {
       const rt = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
 

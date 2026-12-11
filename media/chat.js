@@ -1130,20 +1130,17 @@
         vscode.postMessage({ type: 'taskAction', id: row.id, action: 'run' });
       }));
       bar.appendChild(smallBtn('复制到输入框', '把任务内容填进输入框再改一改', '', function () {
-        inputEl.value = row.text;
-        inputEl.focus();
+        fillInput(row.text);
       }));
     } else {
       bar.appendChild(smallBtn('↑', '上移（更早发送）', 'ic', function () { taskMove(row.id, -1); }));
       bar.appendChild(smallBtn('↓', '下移（更晚发送）', 'ic', function () { taskMove(row.id, 1); }));
       bar.appendChild(smallBtn('复制到输入框', '把内容填进输入框再改一改', '', function () {
-        inputEl.value = row.text;
-        inputEl.focus();
+        fillInput(row.text);
       }));
       bar.appendChild(smallBtn('删改后重发', '取出这条并撤回', '', function () {
-        inputEl.value = row.text;
+        fillInput(row.text);
         taskRemove(row);
-        inputEl.focus();
       }));
     }
     body.appendChild(bar);
@@ -2511,6 +2508,7 @@
     var next = before.length;
     inputEl.setSelectionRange(next, next);
     inputEl.focus();
+    caretIntoView();
     currentMention = null;
     closeMention();
   }
@@ -2579,6 +2577,62 @@
     setTimeout(function () { closeMention(); }, 200);
   });
 
+  /* 焦点/光标可见：JS 改写 textarea.value 后，光标虽有 selectionStart，但浏览器
+   * 不会自动把 textarea 滚到那一行。粘贴长文时内容高度远大于可视高度，光标落在
+   * 视口外——用户看到的就是「粘贴完光标不见了 / 输入框像卡住」。
+   * 用隐藏镜像测出光标前的文本高度，再按需设置 scrollTop 把光标带回视野。
+   * 测量失败（只读态/无布局）不影响输入本身。 */
+  function caretIntoView() {
+    try {
+      var el = inputEl;
+      var pos = el.selectionStart;
+      if (pos === null || pos === undefined) { return; }
+      if (!el.scrollHeight || el.scrollHeight <= el.clientHeight) { return; }
+      var before = el.value.slice(0, pos);
+      var mirror = document.createElement('div');
+      var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      var props = ['boxSizing', 'width', 'fontFamily', 'fontSize', 'fontWeight',
+        'fontStyle', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingRight',
+        'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth',
+        'borderRightWidth', 'borderBottomWidth', 'whiteSpace', 'wordWrap',
+        'wordBreak', 'tabSize'];
+      for (var i = 0; i < props.length; i++) {
+        var val = '';
+        try { val = cs ? cs[props[i]] : (el.style ? el.style[props[i]] : ''); } catch (e) { val = ''; }
+        if (val) { mirror.style[props[i]] = val; }
+      }
+      mirror.style.position = 'absolute';
+      mirror.style.visibility = 'hidden';
+      mirror.style.top = '0';
+      mirror.style.left = '-9999px';
+      mirror.style.height = 'auto';
+      mirror.style.whiteSpace = 'pre-wrap';
+      mirror.style.wordWrap = 'break-word';
+      if (!mirror.style.width) { mirror.style.width = (el.clientWidth || 400) + 'px'; }
+      mirror.textContent = before + '\u200b';
+      document.body.appendChild(mirror);
+      var caretY = mirror.offsetHeight || 0;
+      document.body.removeChild(mirror);
+      var lineH = parseFloat(cs ? cs.lineHeight : '0') || 18;
+      var top = el.scrollTop || 0;
+      var viewH = el.clientHeight || 0;
+      if (caretY - lineH < top) {
+        el.scrollTop = Math.max(0, caretY - lineH);
+      } else if (caretY > top + viewH) {
+        el.scrollTop = Math.max(0, caretY - viewH + lineH);
+      }
+    } catch (e) { /* 测量失败就保持原状，光标位置本身已设好 */ }
+  }
+
+  /* 把整段文字回填进输入框并把光标放到末尾、滚动到可见。任务清单的
+   * 「复制到输入框」「删改后重发」共用，避免各处漏掉光标跟随。 */
+  function fillInput(text) {
+    inputEl.value = text || '';
+    inputEl.focus();
+    try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) { /* 忽略 */ }
+    caretIntoView();
+  }
+
   /* 在光标处插入文本（粘贴与拖拽共用）。 */
   function insertTextAtCaret(text) {
     var v = inputEl.value;
@@ -2588,6 +2642,7 @@
     var pos = start + text.length;
     try { inputEl.setSelectionRange(pos, pos); } catch (err) { /* 只读态忽略 */ }
     inputEl.focus();
+    caretIntoView();
     setTimeout(handleMentionInput, 0);
   }
 
@@ -2834,6 +2889,9 @@
       case 'prefill':
         inputEl.value = msg.text || '';
         inputEl.focus();
+        /* 长文回填（点任务「复制到输入框」/定时草稿）后光标也要可见。 */
+        try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) { /* 忽略 */ }
+        caretIntoView();
         break;
       case 'memory':
         applyMemory(msg.memory);
