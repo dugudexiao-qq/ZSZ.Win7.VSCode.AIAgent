@@ -1473,8 +1473,15 @@ async function main() {
       const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
       assert.ok(/case 'stop':/.test(view) && /_stopSession\(/.test(view),
         'the stop handler must delegate to a session-aware cancel helper');
-      assert.ok(/_stopSession\(sid\)/.test(view) && /this\._runs\[key\]/.test(view),
+      assert.ok(/_stopSession\(sid\)/.test(view) && /this\._runs\[explicit\]/.test(view),
         'the cancel helper must target the session named by the webview');
+      /* v1.22.0：带 sid 时找不到 run 必须直接返回，不能回退到 _cts ——
+       * 那是当前活跃会话，会把正在跑的另一轮误停。 */
+      const stopFn = view.slice(view.indexOf('_stopSession(sid)'), view.indexOf('_stopSession(sid)') + 640);
+      assert.ok(/if \(explicit\)/.test(stopFn) && /return;/.test(stopFn),
+        'an explicit sid must return without falling back when its run is gone');
+      assert.ok(/this\._cts/.test(stopFn.slice(stopFn.indexOf('return;') + 7)),
+        'the no-sid legacy path may still fall back to the active session');
 
       const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
       assert.ok(/postMessage\(\{ type: 'stop', sid: activeSessionId \}\)/.test(chat),
@@ -1803,21 +1810,26 @@ async function main() {
   });
 
 
-  await test('README badges are PNG: Win7 cannot render remote SVG images', function () {
+  await test('README badges are local PNGs: intranet Win7 cannot load remote images', function () {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
-    const badges = [...readme.matchAll(/https:\/\/img\.shields\.io\/badge\/[^)\s]+/g)].map(function (m) { return m[0]; });
-    assert.ok(badges.length >= 1, 'README should keep its version badge');
-    badges.forEach(function (url) {
-      /* shields.io 只有"路径末尾 .png"才是位图；?format=png 实测仍返回 SVG。 */
-      assert.ok(/\.png$/.test(url),
-        'badge must end in .png (a query parameter does not switch the format): ' + url);
-      assert.ok(url.indexOf('format=png') === -1,
-        'the ?format=png query is a no-op on shields.io and hides the real problem: ' + url);
+    /* v1.22.0：远程 shields.io 在内网 Win7 上根本连不上 —— .png 后缀只解决
+     * "连得上时 SVG 崩坏"，解决不了"连不上"。徽章必须内置为本地 PNG。 */
+    /* 只拦作为图片显示的远程 URL；正文里解释历史时提到 shields.io 允许。 */
+    assert.ok(!/!\[[^\]]*\]\(\s*https?:\/\/[^)]*img\.shields\.io[^)]*\)/.test(readme),
+      'no remote badge image may be displayed (intranet Win7 cannot fetch it)');
+    const MG = '89504e470d0a1a0a';
+    ['badge-version.png', 'badge-license.png', 'badge-platform.png'].forEach(function (f) {
+      assert.ok(readme.indexOf('media/' + f) !== -1, 'README must reference local badge ' + f);
+      const magic = fs.readFileSync(path.join(__dirname, '..', 'media', f)).slice(0, 8).toString('hex');
+      assert.strictEqual(magic, MG, f + ' must be a real PNG');
     });
     const manifest = require('../package.json');
+    const sentinel = fs.readFileSync(path.join(__dirname, '..', 'media', 'badge-version.txt'), 'utf8').trim();
+    assert.strictEqual(sentinel, manifest.version,
+      'the version badge sentinel must match package.json (run npm run badges:refresh)');
     assert.strictEqual(manifest.icon, 'media/icon.png', 'the marketplace icon must stay a bitmap');
     const png = fs.readFileSync(path.join(__dirname, '..', 'media', 'icon.png')).slice(0, 8).toString('hex');
-    assert.strictEqual(png, '89504e470d0a1a0a', 'icon.png must really be a PNG');
+    assert.strictEqual(png, MG, 'icon.png must really be a PNG');
   });
 
   await test('permission buttons are merged into three, and writable means authorised', function () {

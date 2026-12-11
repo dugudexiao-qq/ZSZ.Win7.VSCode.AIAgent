@@ -1041,9 +1041,16 @@ class ChatViewProvider {
    * 回退到当前活跃会话。多会话并行时不能只 cancel 当前视图，否则用户看着
    * A 点 Stop，实际停的是别处那轮。 */
   _stopSession(sid) {
-    const key = String(sid || '') || String(this._activeId || '');
-    const run = this._runs[key];
-    if (run && run.cts) { run.cts.cancel(); return; }
+    const explicit = String(sid || '');
+    if (explicit) {
+      /* 明确带了 sid：只停这一个会话。找不到它的 run 说明这轮已经跑完，
+       * 直接返回。绝不能回退到 _cts —— 那是「当前活跃会话」，会把用户正在
+       * 看的另一轮误停（A 刚结束时点 Stop，结果停了正在跑的 B）。 */
+      const run = this._runs[explicit];
+      if (run && run.cts) { run.cts.cancel(); }
+      return;
+    }
+    /* 没带 sid（旧版 webview 缓存）：才回退到当前活跃会话。 */
     if (this._cts) { this._cts.cancel(); }
   }
 

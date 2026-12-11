@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.21.9",
+  "version": "1.22.0",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -464,6 +464,7 @@
     "push:github": "node scripts/push-github-api.js",
     "push:all": "node scripts/push-all.js",
     "check:key": "node scripts/key-auth-check.js",
-    "check:badges": "node scripts/check-readme-badges.js"
+    "check:badges": "node scripts/check-readme-badges.js",
+    "badges:refresh": "node scripts/refresh-badges.js"
   }
 }

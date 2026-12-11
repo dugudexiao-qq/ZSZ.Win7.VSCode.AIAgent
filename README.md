@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.9-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](media/badge-version.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](media/badge-license.png)](./LICENSE) ![Platform](media/badge-platform.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,12 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.22.0**：**徽章改为内置本地图片（内网 Win7 不再破图）；修一个 Stop 竞态**。
+  - 现象：README 顶部三枚徽章在 Win7 内网机仍是破图；v1.15.5 把 SVG 换成 `.png` 只解决了「连得上时 SVG 崩坏」，解决不了「内网根本连不上 img.shields.io」。
+  - 修法：三枚徽章 PNG 内置到 `media/badge-*.png`，README 改用仓库内相对路径。VSIX 详情页、GitHub/GitCode 网页、内网离线三种场景都不再依赖网络。`npm run badges:refresh` 可按当前版本重生成版本徽章；`badge-version.txt` 哨兵防止改了版本忘记刷图，`npm run check:badges` 纯离线校验（不联网也能跑）。
+  - 竞态修复：`_stopSession(sid)` 明确带 sid 时若找不到该会话的运行态，原先会回退去取消「当前活跃会话」——A 刚跑完时点 Stop 会误停正在跑的 B。现改为精确命中、找不到直接返回；仅无 sid 的旧版 webview 才回退。
+  - 审计：按生产就绪清单复核超时/重试/有界循环/凭据/确认链；重试有界（1s/3s 两次）且取消与已输出均拦截，无无界循环。smoke 新增 Stop 会话隔离行为回归。
+  - selftest 104 / audit 144 / UI 67 / smoke 全绿。
 - **v1.21.9**：**修：粘贴/回填长文后光标看不见；输入框复制、剪切、粘贴交互加固**。
   - 粘贴长文、@ 补全、定时任务草稿回填、「复制到输入框」等所有 JS 改写输入框内容的路径，改完都会把光标滚动到可视区（隐藏镜像测光标行位置再调 scrollTop），并把焦点交回输入框 —— 不再出现"粘贴完光标消失、以为输入框卡住"。该缺陷自 1.19.3 起就存在。
   - 补齐光标跟随的行为测试（长文粘贴、选区替换粘贴、草稿回填）与静态断言；复制 / 剪切保持浏览器原生行为不被拦截。
@@ -402,6 +408,7 @@ feed 的内容很宽松，认这三种形态之一即可：
   - 根因：shields.io 默认返回 `image/svg+xml`；VS Code 1.70.2（Electron 17 / Chromium 98）在部分 Win7 环境里渲染远程 SVG 图片会失败。
   - 修法：徽章地址**在路径末尾**加 `.png`（实测 `` 是无效的，仍返回 SVG）。三枚都已换，扩展图标本来就是 PNG，活动栏 svg 图标走本地渲染不受影响。
   - 新增 `npm run check:badges`：逐条请求并校验返回的确实是 PNG 字节，audit 里也加了断言防止改回 SVG。
+  - 注：此方案在**能联网**时有效；内网 Win7 连不上 shields.io 仍是破图，v1.22.0 改为内置本地徽章彻底解决。
 - **v1.15.4**：**修好「输了 Key 看不到、模型也访问不了」**。
   - 根因：Key 里混进中文标点、全角空格或换行时，Node 会在建 HTTP 请求那一步抛 `ERR_INVALID_CHAR`——请求根本没发出去，而错误被归到网络问题，用户只会去查服务地址。另外面板徽标以前只写模型名，看不出 Key 到底存没存上。
   - 保存时校验：只接受可打印 ASCII，首尾的全角空格自动去掉；中间夹非法字符会直接告诉你「第 N 个字符是「错」（U+9519）」。
