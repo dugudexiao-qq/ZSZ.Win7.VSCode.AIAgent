@@ -761,6 +761,24 @@ check('a repeated lesson refreshes the count without a second transcript line', 
     'the count still has to move when an existing lesson is hit again');
 });
 
+check('session-lessons button reports its count and routes with the session id (v1.23.0)', function () {
+  /* state 消息带本对话经验数 -> 按钮文字跟着走。 */
+  hostMessage({ type: 'state', sessionLessonCount: 2, lessonCount: 0, ruleCount: 0 });
+  assert.ok(/本对话经验 \(2\)/.test(els.sessionLessons.textContent),
+    'the menu button must show the current conversation\'s lesson count');
+  /* 切到另一个对话：sessions 消息带新的计数 -> 按钮立刻变。 */
+  hostMessage({ type: 'sessions', items: [], activeId: 's-other', count: 0, sessionLessonCount: 0 });
+  assert.ok(/本对话经验 \(0\)/.test(els.sessionLessons.textContent),
+    'switching conversations must refresh the session lesson count');
+  /* 点击按钮 -> 发带 sid 的消息，宿主才知道操作的是哪个对话。 */
+  const before = posted.length;
+  (els.sessionLessons._handlers.click || []).forEach(function (fn) { fn({ type: 'click' }); });
+  const sent = posted.slice(before);
+  const msg = sent.filter(function (m) { return m && m.type === 'sessionLessons'; })[0];
+  assert.ok(msg, 'clicking the button must post a sessionLessons message');
+  assert.ok(Object.prototype.hasOwnProperty.call(msg, 'sid'), 'the message must carry the session id');
+});
+
 check('a replay event rebuilds the transcript after a reopen or session switch (v1.11.4)', function () {
   // 先在屏幕上放一些旧内容，replay 必须清掉它们而不是追加
   hostMessage({ type: 'delta', text: '这是上一次会话的残留输出' });

@@ -1385,6 +1385,14 @@ function activate(context) {
     })
   );
 
+  /* v1.23.0：会话级经验 —— 用户在当前对话里手写设置，只在本对话生效。
+   * 命令面板入口不带 sid，provider 内部回落到当前活动会话。 */
+  context.subscriptions.push(
+    vscode.commands.registerCommand('win7Agent.manageSessionLessons', function () {
+      if (provider) { return provider.manageSessionLessons(); }
+    })
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand('win7Agent.showPrompt', function () {
       const config = runtime.getConfig();

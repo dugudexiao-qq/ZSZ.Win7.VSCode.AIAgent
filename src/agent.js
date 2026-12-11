@@ -1163,6 +1163,9 @@ async function runAgent(params) {
     /* v1.16.1：经验按场景召回，不再全量注入。学得多了也不会把提示词撑爆，
      * 也不会让一堆无关短句占掉小模型的注意力。手写经验（未归类）始终保留。 */
     lessons: lessons.recallLessons(userRules.lessons, { text: skillText }).list,
+    /* v1.23.0：会话级经验 —— 用户在当前对话里手写设置，只在本对话生效，
+     * 全量注入、不做场景召回（手写的就是要求逐条遵守的）。 */
+    sessionLessons: userRules.sessionLessons,
     rememberRules: config.rememberRules,
     constraints: config.constraints,
     subtaskMode: isSubtaskMode(config),

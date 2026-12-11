@@ -696,6 +696,32 @@ async function main() {
     assert.ok(off.indexOf('## 经验教训') === -1, 'lessons follow the remember switch');
   });
 
+  await test('session lessons are scoped to one conversation (v1.23.0)', function () {
+    /* 会话经验必须存在 session 对象里 —— 这样才能自动获得工作区分区、
+     * 切换隔离、删除即消失、冷启动恢复，而不再另起一套存储。 */
+    const runtimeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+    assert.ok(/lessons:\s*lessonsLib\.normalizeLessons\(s\.lessons\)/.test(runtimeSrc),
+      'normalizeSessions must keep each session\'s lessons');
+    assert.ok(/lessons\.map\(function \(l\)/.test(runtimeSrc),
+      'session lessons must be part of the save fingerprint, else edits are skipped');
+
+    const chat = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+    assert.ok(/sessionLessons:\s*this\._sessionLessons\(ctx\.sid\)/.test(chat),
+      'the turn must inject lessons for its own sid, never _activeId (background isolation)');
+    assert.ok(/case 'sessionLessons':/.test(chat), 'the panel must route the session-lessons menu');
+    assert.ok(/id="sessionLessons"/.test(chat), 'a session-lessons menu button must exist');
+
+    /* 归一化遵循同一字符预算；session- 前缀让手写经验不被场景召回过滤。 */
+    const L = require('../src/lessons');
+    const a = L.normalizeLessons([{ id: 'session-a', text: '只在 A 对话生效' }]);
+    const b = L.normalizeLessons([{ id: 'session-b', text: '只在 B 对话生效' }]);
+    assert.strictEqual(a.length, 1);
+    assert.notStrictEqual(a[0].id, b[0].id, 'different sessions must never share a lesson id');
+    /* 手写经验未归类 -> 任何上下文都会召回，符合"当前对话必须一直遵守"。 */
+    assert.deepStrictEqual(L.recallLessons(a, { text: '完全无关的话题' }).ids, ['session-a'],
+      'a hand-written session lesson must survive every topic filter');
+  });
+
   await test('parseToolCalls reports every call in one reply', function () {
     const all = protocol.parseToolCalls('{"tool":"readFile","args":{"path":"a.txt"}}\n{"tool":"listFiles","args":{}}');
     assert.strictEqual(all.length, 2);

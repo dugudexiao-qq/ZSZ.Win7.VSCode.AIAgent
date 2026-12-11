@@ -170,6 +170,11 @@ function compileSystemPrompt(params) {
   const lessonBlock = renderLessonBlock(p.lessons, memoryEnabled);
   if (lessonBlock) { sections.push(lessonBlock); }
 
+  /* v1.23.0：会话级经验（用户手动设置、只在本对话生效）。单独成段、全量
+   * 注入 —— 用户手写的就是让它在这一场对话里逐条遵守，不做场景召回。 */
+  const sessionLessonBlock = renderSessionLessonBlock(p.sessionLessons);
+  if (sessionLessonBlock) { sections.push(sessionLessonBlock); }
+
   // AGENTS.md (workspace root) is injected verbatim under a wrapper that
   // pins it below the hard constraints. No file -> no section.
   const agentsMd = String(p.agentsMd || '').trim();
@@ -272,6 +277,15 @@ function renderLessonBlock(rawLessons, memoryEnabled) {
   const lessons = memoryEnabled ? normalizeLessons(rawLessons) : [];
   if (!lessons.length) { return ''; }
   return '## 经验教训（历次执行中自动总结，下次直接照做，不要重复踩同一个坑）\n' +
+    lessons.map(function (l, i) { return (i + 1) + '. ' + l.text; }).join('\n');
+}
+
+/* v1.23.0：会话级经验。用户手写在当前对话里设的，只在这一场生效，
+ * 与上面的"自动总结"经验分开。全量注入、不受场景召回过滤。 */
+function renderSessionLessonBlock(rawLessons) {
+  const lessons = normalizeLessons(rawLessons);
+  if (!lessons.length) { return ''; }
+  return promptText.SESSION_LESSON_HEADER + '\n' +
     lessons.map(function (l, i) { return (i + 1) + '. ' + l.text; }).join('\n');
 }
 
