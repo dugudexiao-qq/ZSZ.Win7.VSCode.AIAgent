@@ -1569,20 +1569,22 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
   opacity: 0.85;
 }
 
-/* v1.21.5：历史问答折叠成一行摘要，点开才摊开原文。
- * 复用 .fold 的标题样式，但内容区不放 pre-wrap —— 里面是完整的消息气泡，
- * 各自管排版；继承 .fold-body 的 pre-wrap 会把代码块压成死板的一坨。 */
-.msg.hist-fold {
+/* v1.21.6：一轮结束后把思考/工具过程收成的折叠块。
+ * 只折过程、不折答案 —— 标题挂在消息区里像一条状态行，点开看细节。
+ * 内容区不放 pre-wrap：里面是各自排版好的 .seg 段，继承只会压坏代码块。 */
+.msg.proc-fold {
   padding: 1px 10px;
+  margin-bottom: 10px;
   background: transparent;
 }
-.msg.hist-fold .hist-fold-body {
-  margin: 2px 0 8px 14px;
+.msg.proc-fold .fold-head { opacity: 0.78; }
+.msg.proc-fold .proc-fold-body {
+  margin: 2px 0 6px 14px;
   padding-left: 8px;
   border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
-.msg.hist-fold .hist-fold-body[hidden] { display: none; }
-.msg.hist-fold .hist-fold-body .msg:last-child { margin-bottom: 2px; }
+.msg.proc-fold .proc-fold-body[hidden] { display: none; }
+.msg.proc-fold .proc-fold-body .msg:last-child { margin-bottom: 2px; }
 
 /* v1.19.0：上下文用量分解面板（点记忆条打开） */
 .ctxpanel {

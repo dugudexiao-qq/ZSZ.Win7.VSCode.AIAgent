@@ -1469,16 +1469,20 @@ async function main() {
         'a silent return in playback would let Stop look ignored');
     });
 
-    await test('history replay folds finished turns; resize grip sits at top right (v1.21.5)', function () {
+    await test('finished turn folds process only; resize grip sits at top right (v1.21.6)', function () {
       const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
       const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
       const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
-      /* replay 必须走统一的折叠渲染，不能在 switch 里再散一份平铺逻辑。 */
-      assert.ok(/function replayHistory\(items\)/.test(chat));
+      /* 一轮结束要立刻收起过程：done / error 两处都必须调用 foldTurnProcesses。 */
+      assert.ok(/function foldTurnProcesses\(\)/.test(chat));
+      assert.ok((chat.match(/foldTurnProcesses\(\);/g) || []).length >= 2,
+        'both done and error must fold the finished turn immediately');
+      assert.ok(!/classList\.contains\('hist-fold'\)/.test(chat),
+        'the whole-turn history fold must be gone — only process segments get folded now');
       assert.ok(/case 'replay':[\s\S]{0,700}replayHistory\(msg\.items\)/.test(chat),
-        'the replay case must delegate to the folding renderer');
+        'the replay case must delegate to a flat renderer (answer stays visible)');
       assert.ok(/body\.hidden = true[\s\S]{0,300}head\.addEventListener\('click'/.test(chat),
-        'history folds must start collapsed and be clickable');
+        'the process fold must start collapsed and be clickable');
       assert.ok(/id="inputResizer"/.test(view), 'the composer needs a dedicated resize grip');
       assert.ok(/textarea#input\s*\{[^}]*resize:\s*none/.test(css),
         'the native bottom-right resize handle must stay disabled');

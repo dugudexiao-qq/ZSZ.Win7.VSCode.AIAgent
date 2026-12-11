@@ -276,64 +276,99 @@
     return el;
   }
 
-  /* v1.21.5：已落库的历史按「一轮问答」折成一行摘要。目的是快速上拉扫历史：
-   * 一屏能看到的轮数从三五轮变成十几轮，想细看哪轮再点开。
-   * 摘要取用户第一问，按码位截断（不切坏 emoji 的代理对）。 */
-  function addHistoryFold(summary) {
-    var el = document.createElement('div');
-    el.className = 'msg fold hist-fold';
+  /* v1.21.6：Process-fold —— 一轮跑完后，把这一轮的「思考 + 工具过程」
+   * 收拢成一个默认折叠的块，只留一行摘要；用户问题和最终答案照常展开。
+   * 这正是用户要看的：过程不关心、答案要留在眼前。
+   *
+   * 与 v1.21.5 的区别：v1.21.5 把整轮问答（含答案）折成一行，只在切会话
+   * 的 replay 里生效；这里改成实时收起过程段，答案不动，且一轮结束即刻触发。
+   *
+   * 做法：在 messagesEl 里找到本轮起点（最后一条 divider 或 user 气泡），
+   * 把它之后、还没被别的分割线隔开的 .seg / .tool 过程节点搬进折叠体。
+   * 答案气泡（.assistant）留在原地，保证顺序与可读性。 */
+  function foldTurnProcesses() {
+    /* 用 className 字符串判断而不是 classList.contains：真实 DOM 两者等价，
+     * 但测试桩的 classList 是独立集合、不随 className 赋值同步。 */
+    function has(n, name) { return (' ' + (n.className || '') + ' ').indexOf(' ' + name + ' ') !== -1; }
+    var kids = messagesEl.children;
+    var start = -1;
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      if (has(c, 'divider') || has(c, 'user')) { start = i; }
+    }
+    if (start < 0) { return; }
+
+    var proc = [];
+    for (var j = start + 1; j < kids.length; j++) {
+      var n = kids[j];
+      if (has(n, 'seg') || has(n, 'tool') || has(n, 'subtask')) { proc.push(n); }
+    }
+    if (!proc.length) { return; }
+
+    var thoughtChars = 0;
+    var toolCount = 0;
+    proc.forEach(function (n) {
+      if (has(n, 'seg-thought')) {
+        var m = /(\d+)\s*字/.exec(n.textContent || '');
+        thoughtChars += m ? Number(m[1]) : 0;
+      }
+      if (has(n, 'seg-tool')) { toolCount += 1; }
+    });
+
+    var fold = document.createElement('div');
+    fold.className = 'msg fold proc-fold';
 
     var head = document.createElement('button');
     head.type = 'button';
+    head.setAttribute('aria-expanded', 'false');
     head.className = 'fold-head';
-    head.title = '点击展开 / 收起这一轮历史对话';
-
+    head.title = '展开 / 收起本轮思考与工具过程';
     var caret = document.createElement('span');
     caret.className = 'fold-caret';
     caret.textContent = '▸';
-
     var label = document.createElement('span');
     label.className = 'fold-label';
-    var flat = String(summary === undefined || summary === null ? '' : summary).replace(/\s+/g, ' ').trim();
-    var chars = Array.from(flat);
-    var shortLabel = '';
-    for (var ci = 0; ci < chars.length && ci < 80; ci++) { shortLabel += chars[ci]; }
-    label.textContent = chars.length ? (chars.length > 80 ? shortLabel + '…' : flat) : '（空消息）';
-
+    var bits = [];
+    if (thoughtChars) { bits.push('思考 ' + thoughtChars + ' 字'); }
+    if (toolCount) { bits.push('工具 ' + toolCount + ' 次'); }
+    label.textContent = '过程 · ' + (bits.length ? bits.join(' · ') : '本轮细节');
     head.appendChild(caret);
     head.appendChild(label);
 
     var body = document.createElement('div');
-    body.className = 'hist-fold-body';
+    body.className = 'proc-fold-body';
     body.hidden = true;
 
     head.addEventListener('click', function () {
       var open = body.hidden;
       body.hidden = !open;
       caret.textContent = open ? '▾' : '▸';
-      el.classList.toggle('open', open);
-      if (open) { scrollDown(); }
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      fold.classList.toggle('open', open);
     });
 
-    el.appendChild(head);
-    el.appendChild(body);
-    messagesEl.appendChild(el);
-    return body;
+    fold.appendChild(head);
+    fold.appendChild(body);
+    messagesEl.insertBefore(fold, proc[0]);
+    proc.forEach(function (n) {
+      if (n.parentNode && n.parentNode.removeChild) { n.parentNode.removeChild(n); }
+      body.appendChild(n);
+    });
   }
 
-  /* v1.21.5：历史回放从消息分发里抽出来，里面按 user 分组折叠。
-   * 当前正在跑的这一轮不在这里 —— 实时 delta 仍新建展开的气泡。 */
+  /* v1.21.6：历史回放恢复平铺 —— 用户问题和答案都展开。
+   * v1.21.5 曾把整轮折成一行，但用户要的是「过程收起、答案可见」，
+   * 而落库历史里本就不含思考/工具段，没有可收的过程，直接平铺最清楚。 */
   function replayHistory(items) {
     messagesEl.innerHTML = '';
     currentBubble = null;
     currentRaw = '';
     attachments = [];
+    resetSegs();
     renderAttachments();
-    var group = null;
     (items || []).forEach(function (it) {
       var role = it.role === 'assistant' ? 'assistant' : 'user';
-      if (role === 'user') { group = addHistoryFold(it.content); }
-      addMessage(role, it.content || '', it.scheduled ? scheduleBadge(it.scheduled) : '', group);
+      addMessage(role, it.content || '', it.scheduled ? scheduleBadge(it.scheduled) : '');
     });
     scrollDownForce();
   }
@@ -2963,6 +2998,8 @@
         phaseText.textContent = '出错，详见上方红色提示';
         phaseText.className = 'ptext failed';
         phaseDot.className = 'pdot';
+        /* v1.21.6：出错也是一轮的结束，把本轮过程收起，错误提示保持展开。 */
+        foldTurnProcesses();
         break;
       case 'done':
         abandonPendingTool('已中断');
@@ -2985,6 +3022,8 @@
               '<div class="conclusion-flag">✓ 已完成</div>');
           }
         }
+        /* v1.21.6：一轮结束即刻把思考/工具过程收成折叠块，答案保持展开。 */
+        foldTurnProcesses();
         currentBubble = null;
         currentRaw = '';
         setBusy(false);

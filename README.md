@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.5-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.6-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.6**：**一轮跑完立即收起思考/工具过程，答案保持展开**。
+  - 改为只在**一轮结束时**把该轮的思考段与工具调用段收成一个默认折叠的「过程」块（摘要显示思考字数 / 工具次数），点标题展开或收起；用户问题和最终答案始终展开可见 —— 过程不关心、答案要留在眼前。
+  - 撤销 v1.21.5 的历史整轮折叠：重开面板 / 切会话时历史恢复平铺，问题与答案都直接可见（落库历史本就不含思考/工具段，没有可收的过程）。
+  - 成功、出错、被取消都算一轮结束，过程一律即时收起；错误提示本身保持展开。
+  - selftest 104 / audit 141 / UI 63 / smoke 全绿。
 - **v1.21.5**：**输入框缩放手柄移到右上角；已完成的对话历史按轮折叠**。
   - 输入框：原生 textarea 的 resize 手柄钉在右下角，输入区贴着面板底部时几乎拉不动。改为右上角自绘把手，向上拖增高、向下拖降低，带最小/最大高度；纯 CSS 斜纹，不依赖 Win7 缺失的字体符号。
   - 历史：重开面板或切换会话时，已落库的问答按「一轮」折成一行摘要（用户第一问），点一下展开原文，再点收起；正在进行的这一轮仍实时展开。一屏能扫过的轮数显著增加。
