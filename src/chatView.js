@@ -1027,6 +1027,16 @@ class ChatViewProvider {
     this._post({ type: 'busy', value: this._busy, sid: sid }, false);
   }
 
+  /* Stop 只取消指定会话那轮。带 sid 时按 sid 找；没带（旧版 webview 缓存）
+   * 回退到当前活跃会话。多会话并行时不能只 cancel 当前视图，否则用户看着
+   * A 点 Stop，实际停的是别处那轮。 */
+  _stopSession(sid) {
+    const key = String(sid || '') || String(this._activeId || '');
+    const run = this._runs[key];
+    if (run && run.cts) { run.cts.cancel(); return; }
+    if (this._cts) { this._cts.cancel(); }
+  }
+
   _onMessage(msg, entry) {
     if (!msg || !msg.type) { return; }
     switch (msg.type) {
@@ -1107,8 +1117,7 @@ class ChatViewProvider {
           id: String(msg.id || '').replace(/^s:/, '')
         });
       case 'stop':
-        if (this._cts) { this._cts.cancel(); }
-        break;
+        return this._stopSession(String(msg.sid || ''));
       case 'clear':
         this.clearHistory();
         break;

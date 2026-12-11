@@ -85,6 +85,9 @@ const DEFAULT_MAX_HISTORY = 100;
 const DEFAULT_MAX_SUBTASKS = 6;
 const DEFAULT_CONFIRM_TIMEOUT_MS = 120000;
 const CONFIRM_TIMEOUT = '__zsz_confirm_timeout__';
+/* 用户点 Stop（token 取消）时确认弹窗的返回值。和超时一样，调用方必须把它
+ * 当成「操作未执行」，绝不能继续往下走。区别于超时是为了给用户不同的提示。 */
+const CONFIRM_CANCELLED = '__zsz_confirm_cancelled__';
 
 function confirmTimeoutMs(config) {
   const n = Number(config && config.confirmTimeoutMs);
@@ -114,24 +117,46 @@ function toolRoundBudget(value) {
  * The timer is always cleared on a real answer, and a broken/rejected dialog
  * also resolves (to undefined) instead of hanging the whole run. The timeout
  * notice callback is wrapped in try/catch for the same reason. */
-function confirmWithTimeout(promise, ms, onTimeout) {
+function confirmWithTimeout(promise, ms, onTimeout, token, onCancel) {
   const waitMs = Number(ms) > 0 ? Number(ms) : DEFAULT_CONFIRM_TIMEOUT_MS;
   return new Promise(function (resolve) {
     let settled = false;
     let timer = null;
-    function finish(value, timedOut) {
+    let cancelSub = null;
+    function finish(value, kind) {
       if (settled) { return; }
       settled = true;
       if (timer) { clearTimeout(timer); timer = null; }
-      if (timedOut && typeof onTimeout === 'function') {
+      if (cancelSub && typeof cancelSub.dispose === 'function') {
+        try { cancelSub.dispose(); } catch (e) { /* already gone */ }
+        cancelSub = null;
+      }
+      if (kind === 'timeout' && typeof onTimeout === 'function') {
         try { onTimeout(); } catch (e) { /* a broken notice must not hang the run */ }
+      }
+      if (kind === 'cancel' && typeof onCancel === 'function') {
+        try { onCancel(); } catch (e) { /* a broken notice must not hang the run */ }
       }
       resolve(value);
     }
-    timer = setTimeout(function () { finish(CONFIRM_TIMEOUT, true); }, waitMs);
+    /* 用户点 Stop 必须立刻中断等待，否则 agent 卡在 modal 上直到超时——
+     * 表现就是「点了停止没反应」。modal 本身 VS Code 1.70 关不掉，但取消后
+     * 这个 promise 不再被观察：晚点用户再点弹窗也不会执行操作。 */
+    if (token) {
+      if (token.isCancellationRequested) {
+        finish(CONFIRM_CANCELLED, 'cancel');
+        return;
+      }
+      if (typeof token.onCancellationRequested === 'function') {
+        cancelSub = token.onCancellationRequested(function () {
+          finish(CONFIRM_CANCELLED, 'cancel');
+        });
+      }
+    }
+    timer = setTimeout(function () { finish(CONFIRM_TIMEOUT, 'timeout'); }, waitMs);
     Promise.resolve(promise).then(
-      function (value) { finish(value, false); },
-      function () { finish(undefined, false); }
+      function (value) { finish(value, 'answer'); },
+      function () { finish(undefined, 'answer'); }
     );
   });
 }
@@ -146,6 +171,17 @@ function emitConfirmTimeout(sink, what, ms) {
     type: 'awaitTimeout',
     text: '确认超时（' + seconds + ' 秒）：' + what + '已自动取消，Agent 继续。' +
       '屏幕上若仍有确认对话框，再点也不会执行该操作，可直接忽略或按 Esc 关闭。'
+  });
+}
+
+/* Stop 打断确认等待时的提示。明确说清两件事：操作没执行；屏幕上的弹窗可忽略。 */
+function emitConfirmCancelled(sink, what) {
+  var emit = typeof sink === 'function' ? sink
+    : (sink && typeof sink.emit === 'function' ? sink.emit : null);
+  if (!emit) { return; }
+  emit({
+    type: 'awaitTimeout',
+    text: '已取消：' + what + '未执行。屏幕上若仍有确认对话框，可直接忽略或按 Esc 关闭。'
   });
 }
 
@@ -724,8 +760,13 @@ async function runCommandTool(args, config, ctx) {
           'Run'
         ),
         waitMs,
-        function () { emitConfirmTimeout(ctx, '命令执行', waitMs); }
+        function () { emitConfirmTimeout(ctx, '命令执行', waitMs); },
+        ctx.token,
+        function () { emitConfirmCancelled(ctx, '命令执行'); }
       );
+      if (answer === CONFIRM_CANCELLED) {
+        throw new Error('Cancelled.');
+      }
       if (answer === CONFIRM_TIMEOUT) {
         throw new Error('CONFIRM TIMEOUT: nobody answered the command confirmation within ' +
           Math.round(waitMs / 1000) + ' s. The command was NOT executed. Do not retry automatically.');
@@ -1407,8 +1448,13 @@ async function runAgent(params) {
             'Allow'
           ),
           waitMs,
-          function () { emitConfirmTimeout(emit, '工具审批', waitMs); }
+          function () { emitConfirmTimeout(emit, '工具审批', waitMs); },
+          toolCtx.token,
+          function () { emitConfirmCancelled(emit, '工具审批'); }
         );
+        if (choice === CONFIRM_CANCELLED) {
+          throw new Error('Cancelled.');
+        }
         if (choice === CONFIRM_TIMEOUT) {
           phase('工具审批超时（' + Math.round(waitMs / 1000) + ' 秒），本次工具调用未执行');
           result = 'TOOL BLOCKED: tool approval timed out after ' + Math.round(waitMs / 1000) +
@@ -1499,7 +1545,9 @@ module.exports = {
   isSubtaskMode,
   confirmWithTimeout,
   confirmTimeoutMs,
+  emitConfirmCancelled,
   CONFIRM_TIMEOUT,
+  CONFIRM_CANCELLED,
   historyLimit,
   contextCharLimit,
   takeRecent,
