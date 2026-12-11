@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.7-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.8-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,9 +183,13 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
-- **v1.21.7**：**过程可一键隐藏；API key 进插件设置；消息对齐调整**。
+- **v1.21.8**：**撤销 API key 明文设置项，密钥恢复只存 SecretStorage（加密）**。
+  - v1.21.7 把 `win7Agent.apiKey` 加进了插件设置，值会明文写进 settings.json —— 这不是预期行为。本版移除该设置项，API key 恢复只通过命令面板「设置 API Key」存入 SecretStorage（加密存储）；已存过的密钥不受影响。
+  - 其余 v1.21.7 的改动（过程一键隐藏、消息对齐）保留。
+  - selftest 104 / audit 143 / UI 64 / smoke 全绿。
+- **v1.21.7**：**过程可一键隐藏；API key 进插件设置（已于 v1.21.8 撤销）；消息对齐调整**。
   - 状态栏新增「隐藏过程 / 显示过程」开关：用户可随时主动把所有思考、工具调用、子任务过程收起，只留问答气泡，方便向上翻看之前任务的回复结果；切换不影响各过程块自身的展开状态，运行中新产生的过程也自动跟随开关。
-  - `win7Agent.apiKey` 作为设置项紧跟 `baseUrl`，改完即时生效，值同样经过字符校验；留空时回退到命令存入的 SecretStorage。明文写进 settings.json 的取舍已在设置说明里注明。
+  - ~~`win7Agent.apiKey` 作为设置项紧跟 `baseUrl`~~ —— 因明文风险，已在 v1.21.8 撤销，请忽略此条。
   - 用户输入的文字靠右对齐；Agent 的过程段右侧留白、整体贴左，与靠右的用户气泡方向相反。
   - selftest 104 / audit 143 / UI 64 / smoke 全绿。
 - **v1.21.6**：**一轮跑完立即收起思考/工具过程，答案保持展开**。

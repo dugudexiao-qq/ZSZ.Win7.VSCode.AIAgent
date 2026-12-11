@@ -1490,23 +1490,17 @@ async function main() {
         'the custom grip must be anchored at the top right');
     });
 
-    await test('apiKey lives next to baseUrl, setting wins over SecretStorage (v1.21.7)', function () {
+    await test('apiKey is never a plaintext setting; SecretStorage only (v1.21.8)', function () {
       const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
       const props = pkg.contributes.configuration.properties;
-      assert.ok(props['win7Agent.apiKey'], 'apiKey must be a first-class setting');
-      const keys = Object.keys(props);
-      assert.strictEqual(keys.indexOf('win7Agent.apiKey'), keys.indexOf('win7Agent.baseUrl') + 1,
-        'the apiKey setting must sit immediately after baseUrl');
-      assert.strictEqual(props['win7Agent.apiKey'].default, '', 'empty default falls back to SecretStorage');
-      assert.ok(/SecretStorage/.test(props['win7Agent.apiKey'].description),
-        'the description must explain the fallback and the plaintext tradeoff');
+      assert.ok(!props['win7Agent.apiKey'],
+        'apiKey must NOT be a settings.json option — that would store the key in plaintext');
 
       const runtime = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
       const fn = runtime.slice(runtime.indexOf('async function getApiKey'), runtime.indexOf('/* v1.15.4'));
-      assert.ok(/cfgValue\([\s\S]{0,80}'apiKey'\)/.test(fn), 'getApiKey must read the setting');
-      assert.ok(fn.indexOf("'apiKey'") < fn.indexOf('secrets.get'),
-        'the setting must be checked before SecretStorage');
-      assert.ok(/validateApiKey\(settingKey\)/.test(fn), 'the setting value must pass the same char validation');
+      assert.ok(/secrets\.get\(SECRET_KEY\)/.test(fn), 'getApiKey must read from encrypted SecretStorage');
+      assert.ok(!/getConfiguration[\s\S]{0,80}'apiKey'/.test(fn) && !/cfgValue[\s\S]{0,80}'apiKey'/.test(fn),
+        'getApiKey must never read the key from plaintext configuration');
     });
 
     await test('user text right-aligned, process frame right-gapped, answer visible (v1.21.7)', function () {
