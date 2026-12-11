@@ -184,6 +184,15 @@ function fire(el, type, ev) {
 function hostMessage(msg) {
   fire(windowStub, 'message', { data: msg });
 }
+/* 历史气泡 v1.21.5 起装在折叠体里，查气泡要连折叠体内部一起看。 */
+function findBubbles(className) {
+  const out = [];
+  els.messages.children.forEach(function (c) {
+    const kids = /hist-fold/.test(c.className || '') ? c.children[1].children : [c];
+    kids.forEach(function (k) { if (k.className === className) { out.push(k); } });
+  });
+  return out;
+}
 function typeText(val, caret) {
   input.value = val;
   input.selectionStart = caret === undefined ? val.length : caret;
@@ -700,14 +709,66 @@ check('a replay event rebuilds the transcript after a reopen or session switch (
     ]
   });
   const kids = els.messages.children;
-  assert.strictEqual(kids.length, 2, 'replay wipes the DOM and renders exactly the history');
-  assert.strictEqual(kids[0].className, 'msg user');
-  assert.strictEqual(kids[1].className, 'msg assistant');
-  assert.ok(/帮我把配置改成 UTF-8/.test(kids[0].textContent));
-  assert.ok(/已改好/.test(kids[1].textContent));
+  // v1.21.5：历史按轮折叠，一轮问答是一个折叠容器，里面仍是原来的两条气泡
+  assert.strictEqual(kids.length, 1, 'replay wipes the DOM and renders exactly one folded turn');
+  assert.ok(/hist-fold/.test(kids[0].className), 'the turn must be folded');
+  const inner = kids[0].children[1].children;
+  assert.strictEqual(inner.length, 2, 'both bubbles stay in the folded body');
+  assert.strictEqual(inner[0].className, 'msg user');
+  assert.strictEqual(inner[1].className, 'msg assistant');
+  assert.ok(/帮我把配置改成 UTF-8/.test(inner[0].textContent));
+  assert.ok(/已改好/.test(inner[1].textContent));
   // 空历史（新对话）也要清屏
   hostMessage({ type: 'replay', items: [] });
   assert.strictEqual(els.messages.children.length, 0, 'an empty history must clear the transcript');
+});
+
+check('folded history opens on click and keeps one fold per turn (v1.21.5)', function () {
+  hostMessage({
+    type: 'replay',
+    items: [
+      { role: 'user', content: '第一轮：帮我看下构建报错' },
+      { role: 'assistant', content: '报错来自旧版依赖。' },
+      { role: 'user', content: '第二轮：那怎么修' },
+      { role: 'assistant', content: '升级到 1.2 即可。' }
+    ]
+  });
+  const folds = els.messages.children.filter(function (c) { return /hist-fold/.test(c.className); });
+  assert.strictEqual(folds.length, 2, 'two user turns must become two folds, not one');
+  folds.forEach(function (f) {
+    assert.strictEqual(f.children[1].hidden, true, 'history starts collapsed');
+    assert.ok(/第一轮|第二轮/.test(f.children[0].textContent), 'the summary shows what was asked');
+  });
+  fire(folds[1].children[0], 'click');
+  assert.strictEqual(folds[1].children[1].hidden, false, 'click opens the second turn');
+  assert.ok(folds[1].classList.contains('open'));
+  assert.strictEqual(folds[0].children[1].hidden, true, 'opening one turn leaves the others alone');
+  fire(folds[1].children[0], 'click');
+  assert.strictEqual(folds[1].children[1].hidden, true, 'click again closes it');
+  // 正在跑的这一轮不能进折叠：replay 之后来的 delta 要新建展开的气泡
+  hostMessage({ type: 'delta', text: '实时输出' });
+  assert.ok(els.messages.children.some(function (c) { return c.className === 'msg assistant'; }),
+    'live output must stay unfolded');
+});
+
+check('the input resize grip sits at the top right and actually resizes (v1.21.5)', function () {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+  assert.ok(/id="inputResizer"/.test(html), 'the composer must expose a resize grip');
+  assert.ok(/textarea#input\s*\{[^}]*resize:\s*none/.test(css), 'native bottom-right resize must be off');
+  assert.ok(/\.input-resizer\s*\{[^}]*right:\s*2px/.test(css), 'the grip must be anchored to the right');
+  const grip = els.inputResizer;
+  assert.ok(grip, 'the grip must be wired up by chat.js');
+  input.getBoundingClientRect = function () { return { height: 80 }; };
+  fire(grip, 'mousedown', { clientY: 100, preventDefault: function () {} });
+  fire(documentStub, 'mousemove', { clientY: 40, preventDefault: function () {} });
+  assert.strictEqual(input.style.height, '140px', 'dragging up grows the input');
+  fire(documentStub, 'mousemove', { clientY: 200, preventDefault: function () {} });
+  assert.strictEqual(input.style.height, '64px', 'dragging down stops at the minimum');
+  fire(documentStub, 'mouseup', {});
+  const held = input.style.height;
+  fire(documentStub, 'mousemove', { clientY: 0, preventDefault: function () {} });
+  assert.strictEqual(input.style.height, held, 'mouseup must detach the drag handlers');
 });
 
 check('thoughts and tool calls interleave inline, collapsed by default (v1.9.0)', function () {
@@ -993,7 +1054,7 @@ check('the composer hands the typed task to the scheduler, and refuses an empty 
 check('a scheduled turn carries a clock badge, live and after a replay', function () {
   const at = new Date(2026, 10, 26, 2, 0, 0, 0).getTime();
   hostMessage({ type: 'userMessage', text: '夜里跑的任务', scheduledAt: at });
-  let users = els.messages.children.filter(function (c) { return c.className === 'msg user'; });
+  let users = findBubbles('msg user');
   let last = users[users.length - 1];
   assert.ok(/02:00/.test(last.textContent), 'the badge must show the fire time: ' + last.textContent);
   assert.ok(/定时/.test(last.textContent), 'the badge must say 定时');
@@ -1007,7 +1068,7 @@ check('a scheduled turn carries a clock badge, live and after a replay', functio
     { role: 'user', content: '历史里的定时任务', scheduled: at },
     { role: 'assistant', content: '跑完了。' }
   ] });
-  users = els.messages.children.filter(function (c) { return c.className === 'msg user'; });
+  users = findBubbles('msg user');
   assert.strictEqual(users.length, 1);
   assert.ok(/02:00/.test(users[0].textContent), 'a replayed scheduled turn must keep its badge');
 });

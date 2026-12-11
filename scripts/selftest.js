@@ -1553,8 +1553,8 @@ try {
     assert.ok(divider, 'turn divider rule must exist');
     assert.ok(/border-top:\s*1px/.test(divider[1]), 'divider must be a hairline');
     const chatJs = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
-    assert.ok(/function addTurnDivider\(\)/.test(chatJs), 'addTurnDivider must exist');
-    assert.ok(/if \(role === 'user'\) \{ addTurnDivider\(\); \}/.test(chatJs),
+    assert.ok(/function addTurnDivider\(container\)/.test(chatJs), 'addTurnDivider must exist');
+    assert.ok(/if \(role === 'user'\) \{ addTurnDivider\(container\); \}/.test(chatJs),
       'every user turn after the first must be preceded by a divider');
     assert.ok(/classList\.contains\('divider'\)/.test(chatJs), 'divider must not be doubled');
 
