@@ -1458,6 +1458,17 @@ async function main() {
         'the webview must send which session it wants stopped');
     });
 
+    await test('Stop during streamed playback aborts, never completes the round (v1.21.4)', function () {
+      const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+      /* 回放循环里取消必须抛错。静默 return 会让上层把完整正文当成功落库、
+       * 标记「已完成」、队列继续发——用户点 Stop 却停不下来。 */
+      const replay = agent.slice(agent.indexOf('async function replayAsStream'), agent.indexOf('function splitInlineThinking'));
+      assert.ok(/isCancellationRequested\)\s*\{\s*throw new Error\('Cancelled\.'\)/.test(replay),
+        'cancelled playback must throw, not silently return the rest of the text');
+      assert.ok(!/isCancellationRequested\)\s*\{\s*return;\s*\}/.test(replay),
+        'a silent return in playback would let Stop look ignored');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了

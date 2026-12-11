@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.4-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.4**：**修：开启「逐字显示」时点 Stop 仍会把整段答案当成功写完**。
+  - 症状：设置里开了 `win7Agent.stream`（逐字显示）后，回答逐字往外冒时点 Stop，屏幕上的字停了，但这一轮仍被当成成功：完整答案写进历史、标「✓ 已完成」、排队的消息接着发。
+  - 根因：流式回放 `replayAsStream` 检测到取消时是静默 `return`，调用方拿不到任何失败信号，把完整正文当正常回答返回（`v1.21.3` 补的是 HTTP / 确认弹窗 / 子进程的取消，漏了这一条本地回放路径）。
+  - 修法：回放中途检测到 Stop 改为抛 `Cancelled`，与 HTTP / 弹窗取消走同一条失败路径 —— 不落完整答案、不标完成、队列暂停。selftest 104 / audit 140 / UI 61 / smoke 全绿。
 - **v1.21.3**：**修：点 Stop 停不下来**。
   - 症状：AI 跑起来后点 Stop 没反应，尤其开了「命令确认 / 工具审批」时，一直卡到超时。
   - 根因：确认弹窗（命令确认、工具审批两处）只等用户点按钮或超时，`confirmWithTimeout` 根本不接收取消信号 —— 点 Stop 只是取消了令牌，Agent 仍卡在弹窗的 await 上。另外 Stop 消息不带会话 id，多会话并行时可能取消错对象。
@@ -374,7 +378,7 @@ feed 的内容很宽松，认这三种形态之一即可：
 - **v1.15.5**：**README 徽章改 PNG（Win7 上图片不再崩坏）**。
   - 现象：README 顶部的 version / license / platform 三个徽章，在 Win11 正常，在 Win7 上文字在、图片是破图。
   - 根因：shields.io 默认返回 `image/svg+xml`；VS Code 1.70.2（Electron 17 / Chromium 98）在部分 Win7 环境里渲染远程 SVG 图片会失败。
-  - 修法：徽章地址**在路径末尾**加 `.png`（实测 `?format=png` 是无效的，仍返回 SVG）。三枚都已换，扩展图标本来就是 PNG，活动栏 svg 图标走本地渲染不受影响。
+  - 修法：徽章地址**在路径末尾**加 `.png`（实测 `` 是无效的，仍返回 SVG）。三枚都已换，扩展图标本来就是 PNG，活动栏 svg 图标走本地渲染不受影响。
   - 新增 `npm run check:badges`：逐条请求并校验返回的确实是 PNG 字节，audit 里也加了断言防止改回 SVG。
 - **v1.15.4**：**修好「输了 Key 看不到、模型也访问不了」**。
   - 根因：Key 里混进中文标点、全角空格或换行时，Node 会在建 HTTP 请求那一步抛 `ERR_INVALID_CHAR`——请求根本没发出去，而错误被归到网络问题，用户只会去查服务地址。另外面板徽标以前只写模型名，看不出 Key 到底存没存上。

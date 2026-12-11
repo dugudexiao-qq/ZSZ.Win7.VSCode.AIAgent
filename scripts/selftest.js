@@ -19,7 +19,7 @@ Module._load = function (request) {
   if (request === 'vscode') { return { workspace: {}, window: {} }; }
   return originalLoad.apply(this, arguments);
 };
-const { historyLimit, subtaskLimit, isSubtaskMode, confirmTimeoutMs, confirmWithTimeout, CONFIRM_TIMEOUT, CONFIRM_CANCELLED, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
+const { historyLimit, subtaskLimit, isSubtaskMode, confirmTimeoutMs, confirmWithTimeout, replayAsStream, CONFIRM_TIMEOUT, CONFIRM_CANCELLED, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
 Module._load = originalLoad;
 const { isPathInside, truncate, truncateMiddle } = require('../src/pathUtils');
 const rules = require('../src/rules');
@@ -465,6 +465,30 @@ try {
     assert.strictEqual(timedOut, CONFIRM_TIMEOUT, 'no-token path must keep the timeout fallback');
     const clicked = await confirmWithTimeout(Promise.resolve('Run'), 5000, null, null, null);
     assert.strictEqual(clicked, 'Run', 'a real click must still win');
+  });
+
+  checkAsync('Stop during streamed playback aborts the round (v1.21.4)', async function () {
+    /* 复现真实缺陷：stream=true 时 Stop 只让回放静默 return，调用方会把
+     * 完整正文当成功返回、落库、标记「已完成」、队列继续。这里必须抛错，
+     * 走和 HTTP/确认取消一样的失败路径。 */
+    const token = { isCancellationRequested: false };
+    let threw = false;
+    let emitted = 0;
+    const longText = '一段用于流式回放的正文'.repeat(50);
+    const p = replayAsStream(longText, function () { emitted += 1; }, token);
+    setTimeout(function () { token.isCancellationRequested = true; }, 20);
+    try { await p; } catch (e) { threw = /cancel/i.test(String(e && e.message)); }
+    assert.ok(threw, 'cancelled playback must throw Cancelled so the round fails instead of completing');
+    assert.ok(emitted > 1 && emitted < 100, 'playback must have started but not fully drained');
+  });
+
+  checkAsync('streamed playback still completes fully when not cancelled (v1.21.4)', async function () {
+    const events = [];
+    const token = { isCancellationRequested: false };
+    await replayAsStream('abcdefghij', function (e) { events.push(e); }, token);
+    const text = events.filter(function (e) { return e.type === 'delta'; })
+      .map(function (e) { return e.text; }).join('');
+    assert.strictEqual(text, 'abcdefghij', 'without cancellation every chunk must be delivered');
   });
 
   /* ---- 写入确认已取消（v1.15.3）：可写即已授权 ---- */
