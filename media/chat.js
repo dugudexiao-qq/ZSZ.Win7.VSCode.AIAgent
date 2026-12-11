@@ -1893,7 +1893,9 @@
   stopBtn.addEventListener('click', function () {
     phaseText.textContent = '正在取消…';
     phaseText.className = 'ptext';
-    vscode.postMessage({ type: 'stop' });
+    /* 带上当前会话：多会话并行时，宿主要取消的是这一屏正在跑的那轮，
+     * 不是"当前活跃会话"——用户可能刚切走，或另一个视图在跑。 */
+    vscode.postMessage({ type: 'stop', sid: activeSessionId });
   });
   clearBtn.addEventListener('click', function () { vscode.postMessage({ type: 'clear' }); });
   keyBtn.addEventListener('click', function () { vscode.postMessage({ type: 'setKey' }); });

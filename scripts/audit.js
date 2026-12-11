@@ -1435,6 +1435,29 @@ async function main() {
         'DeepSeek native tool tokens must be parsed');
     });
 
+    await test('Stop cancels pending confirmations and targets the right session (v1.21.3)', function () {
+      const agent = fs.readFileSync(path.join(__dirname, '..', 'src', 'agent.js'), 'utf8');
+      assert.ok(/function confirmWithTimeout\(promise, ms, onTimeout, token, onCancel\)/.test(agent),
+        'the confirmation helper must accept a cancellation token');
+      assert.ok(/token\.onCancellationRequested/.test(agent),
+        'a pending confirmation must react to cancellation instead of waiting for the timeout');
+      assert.ok(/CONFIRM_CANCELLED/.test(agent),
+        'cancelled confirmations need a distinct sentinel so callers do not execute the action');
+      /* 两处 modal 确认都要传 token，漏一处就会"点了 Stop 仍在等弹窗"。 */
+      assert.strictEqual((agent.match(/\.token,\s*\n\s*function \(\) \{ emitConfirmCancelled/g) || []).length, 2,
+        'both the shell confirmation and the tool-approval confirmation must forward the token');
+
+      const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+      assert.ok(/case 'stop':/.test(view) && /_stopSession\(/.test(view),
+        'the stop handler must delegate to a session-aware cancel helper');
+      assert.ok(/_stopSession\(sid\)/.test(view) && /this\._runs\[key\]/.test(view),
+        'the cancel helper must target the session named by the webview');
+
+      const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+      assert.ok(/postMessage\(\{ type: 'stop', sid: activeSessionId \}\)/.test(chat),
+        'the webview must send which session it wants stopped');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了

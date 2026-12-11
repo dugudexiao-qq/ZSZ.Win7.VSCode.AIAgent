@@ -19,7 +19,7 @@ Module._load = function (request) {
   if (request === 'vscode') { return { workspace: {}, window: {} }; }
   return originalLoad.apply(this, arguments);
 };
-const { historyLimit, subtaskLimit, isSubtaskMode, confirmTimeoutMs, CONFIRM_TIMEOUT, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
+const { historyLimit, subtaskLimit, isSubtaskMode, confirmTimeoutMs, confirmWithTimeout, CONFIRM_TIMEOUT, CONFIRM_CANCELLED, SUBTASK_MAX_DEPTH, contextCharLimit, takeRecent, needsAutoRetry } = require('../src/agent');
 Module._load = originalLoad;
 const { isPathInside, truncate, truncateMiddle } = require('../src/pathUtils');
 const rules = require('../src/rules');
@@ -435,6 +435,36 @@ try {
     assert.strictEqual(confirmTimeoutMs({ confirmTimeoutMs: 45000 }), 45000);
     assert.strictEqual(typeof CONFIRM_TIMEOUT, 'string');
     assert.notStrictEqual(CONFIRM_TIMEOUT, undefined, 'timeout sentinel must never equal a real answer');
+    assert.strictEqual(typeof CONFIRM_CANCELLED, 'string');
+    assert.notStrictEqual(CONFIRM_CANCELLED, CONFIRM_TIMEOUT, 'cancel and timeout must be distinguishable');
+  });
+
+  checkAsync('Stop cancels a pending confirmation immediately (v1.21.3)', async function () {
+    // A modal that never gets clicked: only cancellation may end the wait.
+    const never = new Promise(function () {});
+    let cancelCb = null;
+    let disposed = false;
+    const token = {
+      isCancellationRequested: false,
+      onCancellationRequested: function (fn) { cancelCb = fn; return { dispose: function () { disposed = true; } }; }
+    };
+    let cancelNotice = false;
+    const t0 = Date.now();
+    const p = confirmWithTimeout(never, 30000, null, token, function () { cancelNotice = true; });
+    setTimeout(function () { token.isCancellationRequested = true; if (cancelCb) { cancelCb(); } }, 20);
+    const value = await p;
+    assert.strictEqual(value, CONFIRM_CANCELLED, 'cancelled wait must return the cancel sentinel');
+    assert.ok(Date.now() - t0 < 1000, 'must not wait for the timeout when cancelled');
+    assert.ok(cancelNotice, 'cancel notice callback must fire so the UI explains it');
+    assert.ok(disposed, 'cancellation subscription must be disposed');
+  });
+
+  checkAsync('confirm dialog still honours timeout and a real click (v1.21.3)', async function () {
+    const never = new Promise(function () {});
+    const timedOut = await confirmWithTimeout(never, 80, null, null, null);
+    assert.strictEqual(timedOut, CONFIRM_TIMEOUT, 'no-token path must keep the timeout fallback');
+    const clicked = await confirmWithTimeout(Promise.resolve('Run'), 5000, null, null, null);
+    assert.strictEqual(clicked, 'Run', 'a real click must still win');
   });
 
   /* ---- 写入确认已取消（v1.15.3）：可写即已授权 ---- */

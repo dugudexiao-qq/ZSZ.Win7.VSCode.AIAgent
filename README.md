@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](https://img.shields.io/badge/version-1.21.2-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
+[![Version](https://img.shields.io/badge/version-1.21.3-blue.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](https://img.shields.io/badge/license-MIT-green.png)](./LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%207%20SP1%20%2B%20VS%20Code%201.70.2-lightgrey.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.21.3**：**修：点 Stop 停不下来**。
+  - 症状：AI 跑起来后点 Stop 没反应，尤其开了「命令确认 / 工具审批」时，一直卡到超时。
+  - 根因：确认弹窗（命令确认、工具审批两处）只等用户点按钮或超时，`confirmWithTimeout` 根本不接收取消信号 —— 点 Stop 只是取消了令牌，Agent 仍卡在弹窗的 await 上。另外 Stop 消息不带会话 id，多会话并行时可能取消错对象。
+  - 修法：确认等待接入取消令牌，点 Stop 立即中断等待、不执行该操作（弹窗若仍在屏幕可直接忽略）；Stop 消息带上当前会话 id，只取消对应那一轮。四套测试：selftest 102 / audit 139 / UI 61 / smoke 全绿。
 - **v1.21.2**：**修：内网网关（strata）调用工具时异常终止**。
   - 症状：一调用工具就报「Empty or unrecognized response」或直接异常终止。
   - 根因：本扩展的工具协议是让模型在**正文里**输出一行 JSON；但 OpenAI 兼容网关常把调用放进标准 `tool_calls` 字段（正文留空），或用多模态分段 `content` 数组。旧代码只认字符串正文，把这些都当成"空回复"抛错。
