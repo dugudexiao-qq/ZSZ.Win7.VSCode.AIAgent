@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-[![Version](media/badge-version.png)](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent) [![License: MIT](media/badge-license.png)](./LICENSE) ![Platform](media/badge-platform.png)
+`Version 1.22.1` · `License MIT` · `Platform Windows 7 SP1 + VS Code 1.70.2` · [源码](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -183,6 +183,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.22.1**：**徽章彻底改为纯文本：VS Code 1.70.2 扩展详情页不再破图**。
+  - 现象：v1.22.0 把徽章内置为 `media/badge-*.png`，VSIX 里文件齐全，但扩展详情页仍是破图——alt 文字在、图裂开。根因是 VS Code 1.70.2 详情页渲染 README 时不从扩展本地目录解析相对路径图片，内网又连不上 gallery/CDN，图片资源必加载失败。
+  - 修法：不再用任何图片徽章，顶部改为纯文本 `Version / License / Platform`，任何 markdown 渲染器都能显示，零网络依赖。发版脚本 `npm run badges:refresh` 仍用 package.json 版本自动改写这一行，`npm run check:badges` 纯离线校验版本一致。
+  - 清理：删除不再使用的 `media/badge-*.png` 与 `badge-version.txt` 哨兵。
 - **v1.22.0**：**徽章改为内置本地图片（内网 Win7 不再破图）；修一个 Stop 竞态**。
   - 现象：README 顶部三枚徽章在 Win7 内网机仍是破图；v1.15.5 把 SVG 换成 `.png` 只解决了「连得上时 SVG 崩坏」，解决不了「内网根本连不上 img.shields.io」。
   - 修法：三枚徽章 PNG 内置到 `media/badge-*.png`，README 改用仓库内相对路径。VSIX 详情页、GitHub/GitCode 网页、内网离线三种场景都不再依赖网络。`npm run badges:refresh` 可按当前版本重生成版本徽章；`badge-version.txt` 哨兵防止改了版本忘记刷图，`npm run check:badges` 纯离线校验（不联网也能跑）。

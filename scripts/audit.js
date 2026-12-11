@@ -1624,6 +1624,9 @@ async function main() {
        * 只拦"照这个版本去下载/安装"的写法 —— 那类一过期就把用户
        * 引到老包上（上一版就是把安装步骤写死在 1.15.5）。 */
       if (/badge\/version-/.test(line)) { return; }
+      /* v1.22.1：徽章改为顶部纯文本 `Version x.y.z`（由发版脚本自动写），
+       * 是唯一该有当前版本的行。只放行行首反引号徽章，不放行正文。 */
+      if (/^`Version \d+\.\d+\.\d+`/.test(line)) { return; }
       if (/^\s*-\s*\*\*v\d+\.\d+\.\d+\*\*/.test(line)) { return; }
       if (/^\s{2,}-/.test(line)) { return; }
       if (/v\d+\.\d+\.\d+\s*起/.test(line)) { return; }
@@ -1810,23 +1813,25 @@ async function main() {
   });
 
 
-  await test('README badges are local PNGs: intranet Win7 cannot load remote images', function () {
+  await test('README badges are plain text: VS Code 1.70.2 detail page cannot load any image', function () {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
-    /* v1.22.0：远程 shields.io 在内网 Win7 上根本连不上 —— .png 后缀只解决
-     * "连得上时 SVG 崩坏"，解决不了"连不上"。徽章必须内置为本地 PNG。 */
-    /* 只拦作为图片显示的远程 URL；正文里解释历史时提到 shields.io 允许。 */
-    assert.ok(!/!\[[^\]]*\]\(\s*https?:\/\/[^)]*img\.shields\.io[^)]*\)/.test(readme),
-      'no remote badge image may be displayed (intranet Win7 cannot fetch it)');
-    const MG = '89504e470d0a1a0a';
-    ['badge-version.png', 'badge-license.png', 'badge-platform.png'].forEach(function (f) {
-      assert.ok(readme.indexOf('media/' + f) !== -1, 'README must reference local badge ' + f);
-      const magic = fs.readFileSync(path.join(__dirname, '..', 'media', f)).slice(0, 8).toString('hex');
-      assert.strictEqual(magic, MG, f + ' must be a real PNG');
-    });
+    /* v1.22.1：本地 PNG 徽章在 VS Code 1.70.2 扩展详情页依然破图 —— 详情页
+     * 不从扩展本地目录解析 README 相对路径图片，内网也连不上 CDN。唯一
+     * 100% 可靠的方案是纯文本徽章，零图片、零网络依赖。 */
+    const badge = readme.match(/^(`Version )(\d+\.\d+\.\d+)(`\s*·\s*`License)/m);
+    assert.ok(badge, 'README must start with a plain-text Version/License badge line');
     const manifest = require('../package.json');
-    const sentinel = fs.readFileSync(path.join(__dirname, '..', 'media', 'badge-version.txt'), 'utf8').trim();
-    assert.strictEqual(sentinel, manifest.version,
-      'the version badge sentinel must match package.json (run npm run badges:refresh)');
+    assert.strictEqual(badge[2], manifest.version,
+      'the text badge version must match package.json (run npm run badges:refresh)');
+    /* 任何图片徽章都不许再显示：远程 shields.io 或本地 media/badge-*.png。 */
+    assert.ok(!/!\[[^\]]*\]\(\s*(?:https?:\/\/[^)]*img\.shields\.io|(?:media\/)?badge-[^)]+\.png)/.test(readme),
+      'no image badge may be displayed (VS Code 1.70.2 detail page cannot load them)');
+    /* 过期素材应已清理。 */
+    ['badge-version.png', 'badge-license.png', 'badge-platform.png', 'badge-version.txt'].forEach(function (f) {
+      assert.ok(!fs.existsSync(path.join(__dirname, '..', 'media', f)), 'obsolete badge asset must be deleted: ' + f);
+    });
+    /* 市场图标不是 README 徽章，仍须是位图（Win7/Chromium 98 不渲染 SVG）。 */
+    const MG = '89504e470d0a1a0a';
     assert.strictEqual(manifest.icon, 'media/icon.png', 'the marketplace icon must stay a bitmap');
     const png = fs.readFileSync(path.join(__dirname, '..', 'media', 'icon.png')).slice(0, 8).toString('hex');
     assert.strictEqual(png, MG, 'icon.png must really be a PNG');
