@@ -474,7 +474,11 @@ class ChatViewProvider {
         '<div id="taskitems" class="task-items"></div>' +
       '</div>\n' +
       '<div id="messages" aria-live="polite"></div>\n' +
-      '<div class="statusbar"><span id="phaseDot" class="pdot"></span><span id="phaseText" class="ptext">就绪</span><span id="timer" class="timer"></span></div>\n' +
+      '<div class="statusbar"><span id="phaseDot" class="pdot"></span><span id="phaseText" class="ptext">就绪</span><span id="timer" class="timer"></span>' +
+        /* v1.21.7：一键收起全部执行过程，方便向上翻看之前任务的回复结果。
+         * 只作用于过程（思考/工具/子任务），不动问答气泡；用户随时可切回。 */
+        '<button id="processToggle" class="proc-toggle" type="button" aria-pressed="false" title="隐藏 / 显示所有思考与工具过程（不影响回答）">隐藏过程</button>' +
+        '</div>\n' +
       '<div id="progress" class="progress" hidden><div class="bar"></div></div>\n' +
       '<div class="composer">\n' +
       '  <div id="queue" class="queue" hidden></div>\n' +

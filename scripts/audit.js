@@ -1490,6 +1490,35 @@ async function main() {
         'the custom grip must be anchored at the top right');
     });
 
+    await test('apiKey lives next to baseUrl, setting wins over SecretStorage (v1.21.7)', function () {
+      const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+      const props = pkg.contributes.configuration.properties;
+      assert.ok(props['win7Agent.apiKey'], 'apiKey must be a first-class setting');
+      const keys = Object.keys(props);
+      assert.strictEqual(keys.indexOf('win7Agent.apiKey'), keys.indexOf('win7Agent.baseUrl') + 1,
+        'the apiKey setting must sit immediately after baseUrl');
+      assert.strictEqual(props['win7Agent.apiKey'].default, '', 'empty default falls back to SecretStorage');
+      assert.ok(/SecretStorage/.test(props['win7Agent.apiKey'].description),
+        'the description must explain the fallback and the plaintext tradeoff');
+
+      const runtime = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime.js'), 'utf8');
+      const fn = runtime.slice(runtime.indexOf('async function getApiKey'), runtime.indexOf('/* v1.15.4'));
+      assert.ok(/cfgValue\([\s\S]{0,80}'apiKey'\)/.test(fn), 'getApiKey must read the setting');
+      assert.ok(fn.indexOf("'apiKey'") < fn.indexOf('secrets.get'),
+        'the setting must be checked before SecretStorage');
+      assert.ok(/validateApiKey\(settingKey\)/.test(fn), 'the setting value must pass the same char validation');
+    });
+
+    await test('user text right-aligned, process frame right-gapped, answer visible (v1.21.7)', function () {
+      const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+      const user = /\.msg\.user\s*\{([\s\S]*?)\}/.exec(css);
+      assert.ok(user && /text-align:\s*right/.test(user[1]), 'user bubbles must align right');
+      const seg = /\.msg\.seg\s*\{([\s\S]*?)\}/.exec(css);
+      assert.ok(seg && /margin-right:/.test(seg[1]), 'process segments need right whitespace');
+      const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+      assert.ok(/id="processToggle"/.test(html), 'a user-facing process toggle must exist');
+    });
+
     await test('no function grows past a readable size (v1.19.2)', function () {
       /* 上限取 150 行：一个函数超过这个长度，改一处不相关的逻辑也得通读
        * 全文，很容易踩到旁边那段的隐含假设。拆分不是为了好看，是为了

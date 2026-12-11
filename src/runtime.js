@@ -821,6 +821,16 @@ function getEffectivePrompt() {
 /* ---- API key (SecretStorage, with in-memory fallback) ---- */
 
 async function getApiKey() {
+  /* v1.21.7：优先读 settings 里的 win7Agent.apiKey（紧邻 baseUrl，改完即时生效）。
+   * 明文配置是用户显式选的；这里仍做一次字符校验，避免中文标点/全角空格
+   * 在 HTTP 层抛 ERR_INVALID_CHAR 却看起来像网络故障。非法值按未配置处理，
+   * 让请求走到"需要 key"的清晰报错，而不是拿一个注定发不出去的值去请求。 */
+  const settingKey = String(cfgValue(vscode.workspace.getConfiguration('win7Agent'), 'apiKey') || '').trim();
+  if (settingKey) {
+    const check = validateApiKey(settingKey);
+    if (check.ok) { return check.cleaned; }
+    log('win7Agent.apiKey ignored: ' + check.reason);
+  }
   if (!ctx) { return memoryKey; }
   try {
     const stored = await ctx.secrets.get(SECRET_KEY);

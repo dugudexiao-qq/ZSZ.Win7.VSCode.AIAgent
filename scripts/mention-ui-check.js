@@ -762,6 +762,36 @@ check('a finished turn folds process segments immediately, answer stays open (v1
     'the error message itself stays unfolded');
 });
 
+check('a global toggle hides/shows every process but never the answers (v1.21.7)', function () {
+  const toggle = els.processToggle;
+  assert.ok(toggle, 'the status bar must expose a process toggle button');
+  hostMessage({ type: 'clear' });
+  hostMessage({ type: 'userMessage', text: '跑一个任务' });
+  hostMessage({ type: 'thought', text: '思考中' });
+  hostMessage({ type: 'delta', text: '这是答案正文。' });
+  hostMessage({ type: 'done' });
+  // 默认显示过程（初始文案来自 HTML，测试桩不解析 HTML 所以只看 class）
+  assert.ok(!els.messages.classList.contains('hide-process'), 'process visible by default');
+  fire(toggle, 'click');
+  assert.ok(els.messages.classList.contains('hide-process'), 'click hides all processes via one class');
+  assert.strictEqual(toggle.textContent, '显示过程', 'the button label flips');
+  assert.strictEqual(toggle.getAttribute('aria-pressed'), 'true');
+  // 切回显示不会破坏各折叠块自己的展开状态
+  fire(toggle, 'click');
+  assert.ok(!els.messages.classList.contains('hide-process'));
+  assert.strictEqual(toggle.textContent, '隐藏过程');
+  const fold = els.messages.children.filter(function (c) { return /proc-fold/.test(c.className); })[0];
+  assert.ok(fold && fold.children[1].hidden, 'per-fold collapsed state survives the global toggle');
+  // CSS 断言：隐藏只覆盖过程类节点，问答气泡不在隐藏名单里
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');
+  const rule = /(#messages\.hide-process[\s\S]*?display:\s*none)/.exec(css);
+  assert.ok(rule, 'hide-process rule must exist');
+  assert.ok(/\.msg\.seg/.test(rule[1]) && /\.msg\.fold/.test(rule[1]),
+    'thought/tool/process folds are hidden');
+  assert.ok(!/\.msg\.assistant|\.msg\.user\b/.test(rule[1]),
+    'the answer and user bubbles must never be hidden');
+});
+
 check('the input resize grip sits at the top right and actually resizes (v1.21.5)', function () {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.css'), 'utf8');

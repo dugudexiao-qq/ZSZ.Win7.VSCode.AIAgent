@@ -600,6 +600,8 @@ button.author:hover { background: transparent; text-decoration: underline; opaci
   border-radius: 6px 2px 2px 6px;
   white-space: pre-wrap;
   position: relative;
+  /* v1.21.7：用户说的话靠右对齐，和靠左的 AI 回答在方向上分开。 */
+  text-align: right;
 }
 /* 定时任务的角标：这一轮不是自己打的字，一眼能看出是排的批。 */
 .msg-badge {
@@ -645,6 +647,7 @@ button.author:hover { background: transparent; text-decoration: underline; opaci
 @media (max-width: 420px) {
   .msg.user { margin-left: 16px; }
   .msg.assistant { margin-right: 12px; }
+  .msg.seg { margin-right: 8px; }
 }
 /* 完成态：正文保持默认前景色，让代码/链接/强调各归其位；
  * 只把左侧竖线换成一束冷色强调，配一枚低调标签。不再把整段回答染绿
@@ -837,7 +840,10 @@ button.author:hover { background: transparent; text-decoration: underline; opaci
 /* ---- 内联过程段（v1.9.0）：思考与工具调用按发生顺序穿插在回复之间，
  * 默认折叠成一行，点标题展开。缩进 + 左侧细线，读起来像回复的一部分。 ---- */
 .msg.seg {
+  /* v1.21.7：过程段左右都留白、整体贴左，右侧那点空白让「这是过程、
+   * 不是回答正文」在版面上就分得开，也和用户靠右的气泡方向相反。 */
   margin-left: 14px;
+  margin-right: 22px;
   border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
 
@@ -1585,6 +1591,31 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 }
 .msg.proc-fold .proc-fold-body[hidden] { display: none; }
 .msg.proc-fold .proc-fold-body .msg:last-child { margin-bottom: 2px; }
+
+/* v1.21.7：全局「隐藏过程」开关。用户一键把思考/工具/子任务等执行过程
+ * 全部收起，只留问答气泡，方便向上翻看之前任务的回复结果。
+ * 带 .proc 的过程节点整体隐藏；不带的过程行（awaiting / 独立 tool 错误行）
+ * 用属性选择器一并盖住；回答、用户消息、分割线不受影响。 */
+#messages.hide-process .msg.proc,
+#messages.hide-process .msg.seg,
+#messages.hide-process .msg.fold,
+#messages.hide-process .msg.tool,
+#messages.hide-process .msg.subtask,
+#messages.hide-process .msg.awaiting { display: none !important; }
+
+.proc-toggle {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.proc-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
 
 /* v1.19.0：上下文用量分解面板（点记忆条打开） */
 .ctxpanel {

@@ -7,6 +7,9 @@
   var phaseDot = document.getElementById('phaseDot');
   var timerEl = document.getElementById('timer');
   var progressEl = document.getElementById('progress');
+  /* v1.21.7：全局过程开关。用户主动隐藏所有执行过程，只留问答，方便翻看历史结果。 */
+  var processToggle = document.getElementById('processToggle');
+  var processHidden = false;
   var inputEl = document.getElementById('input');
   var sendBtn = document.getElementById('send');
   var stopBtn = document.getElementById('stop');
@@ -1998,6 +2001,17 @@
     vscode.postMessage({ type: 'stop', sid: activeSessionId });
   });
   clearBtn.addEventListener('click', function () { vscode.postMessage({ type: 'clear' }); });
+  /* 全局过程开关：只切 messages 容器的 class，运行中新产生的过程段也自动受控。
+   * 每个折叠块自身的展开状态不动 —— 用户切回「显示过程」时看到的还是原样。 */
+  if (processToggle) {
+    processToggle.addEventListener('click', function () {
+      processHidden = !processHidden;
+      messagesEl.classList.toggle('hide-process', processHidden);
+      processToggle.textContent = processHidden ? '显示过程' : '隐藏过程';
+      processToggle.setAttribute('aria-pressed', processHidden ? 'true' : 'false');
+      scrollDownForce();
+    });
+  }
   keyBtn.addEventListener('click', function () { vscode.postMessage({ type: 'setKey' }); });
   importBtn.addEventListener('click', function () { vscode.postMessage({ type: 'import' }); });
   exportBtn.addEventListener('click', function () { vscode.postMessage({ type: 'export' }); });
