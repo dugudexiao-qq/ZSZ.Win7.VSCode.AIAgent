@@ -2,7 +2,7 @@
   "name": "win7-ai-agent",
   "displayName": "ZSZ.Win7.VSCode.AIAgent",
   "description": "适用于 Windows 7 + VS Code 1.70.x 的本地大模型 AI Agent。",
-  "version": "1.21.7",
+  "version": "1.21.8",
   "publisher": "dugudexiao",
   "icon": "media/icon.png",
   "author": {
@@ -251,11 +251,6 @@
           "type": "string",
           "default": "",
           "description": "OpenAI 兼容的模型服务地址（含路径，通常形如 http://主机:端口/v1）。本扩展不内置任何地址或端口，请按你自己的模型服务填写。命令面板运行「ZSZ.Win7.VSCode.AIAgent: 设置服务地址 / 端口」即可交互填写。"
-        },
-        "win7Agent.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "API Key，紧邻服务地址填写，改完即时生效。留空则回退到命令「设置 API Key」存入的 SecretStorage（加密）。注意：这里的明文会写进 settings.json，共享配置或多用户机器上更推荐用命令存进 SecretStorage；本地模型服务不需要 key，保持留空即可。只接受可打印 ASCII，中文标点 / 全角空格会被拒绝。"
         },
         "win7Agent.model": {
           "type": "string",
