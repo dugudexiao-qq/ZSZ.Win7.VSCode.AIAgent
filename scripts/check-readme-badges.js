@@ -1,10 +1,10 @@
 'use strict';
 /*
- * 离线校验 README 徽章（v1.22.0）：
- *   1. README 里不允许再出现远程 shields.io 图片 —— 内网 Win7 连不上，必破图；
- *   2. 三枚徽章都指向本地 media/badge-*.png；
- *   3. 本地文件是真 PNG（Win7/Chromium 98 渲染 SVG 会崩坏）；
- *   4. badge-version.txt 与 package.json 版本一致 —— 防止改了版本忘记刷新图。
+ * 离线校验 README 徽章（v1.22.1）：
+ *   1. 顶部徽章必须是纯文本 `Version x.y.z` · `License ...` · `Platform ...`；
+ *   2. 徽章里的版本号与 package.json 一致 —— 防止改了版本忘记刷新；
+ *   3. README 里不允许再出现任何图片徽章（远程 shields.io 也好，本地
+ *      media/badge-*.png 也好）—— VS Code 1.70.2 详情页都加载不到，必破图。
  * 全程不发网络请求，联网机与内网机都能跑。
  */
 const fs = require('fs');
@@ -13,43 +13,35 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
 const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-const PNG_MAGIC = '89504e470d0a1a0a';
 
 let bad = 0;
 function fail(msg) { bad += 1; console.error('BAD  ' + msg); }
 function ok(msg) { console.log('OK   ' + msg); }
 
-/* 只拦「作为图片显示」的远程 URL（![...](https://...)）；正文里解释历史
- * 时提到 shields.io 这个词是允许的，不该误报。 */
-const remoteImg = [...readme.matchAll(/!\[[^\]]*\]\(\s*https?:\/\/[^)]*img\.shields\.io[^)]*\)/g)];
-if (remoteImg.length) {
-  fail('README still displays ' + remoteImg.length + ' remote badge image(s) (intranet Win7 cannot load them)');
+/* 徽章行锚定行首：`Version x.y.z` · `License MIT` · `Platform ...` */
+const badge = readme.match(/^(`Version )(\d+\.\d+\.\d+)(`\s*·\s*`License)/m);
+if (!badge) {
+  fail('README top badge line is missing or not plain text');
+} else if (badge[2] !== version) {
+  fail('badge version mismatch: text says ' + badge[2] + ', package.json is ' + version + ' (run npm run badges:refresh)');
 } else {
-  ok('README displays no remote badge images');
+  ok('README text badge version matches package.json (' + version + ')');
 }
 
-const refs = [...readme.matchAll(/!\[[^\]]*\]\((media\/badge-[^)]+\.png)\)/g)].map(function (m) { return m[1]; });
-const expected = ['media/badge-version.png', 'media/badge-license.png', 'media/badge-platform.png'];
-expected.forEach(function (rel) {
-  if (refs.indexOf(rel) === -1) { fail('README is missing badge ' + rel); return; }
-  const full = path.join(ROOT, rel);
-  if (!fs.existsSync(full)) { fail('badge file missing: ' + rel); return; }
-  const magic = fs.readFileSync(full).slice(0, 8).toString('hex');
-  if (magic !== PNG_MAGIC) { fail('badge is not a real PNG: ' + rel + ' (' + magic + ')'); return; }
-  ok(rel + ' is a real local PNG');
+/* 只拦「作为图片显示」的徽章：远程 shields.io 与本地 media/badge-*.png。
+ * 正文里解释历史时提到这些词是允许的，不该误报。 */
+const imgBadge = readme.match(/!\[[^\]]*\]\(\s*(?:https?:\/\/[^)]*img\.shields\.io|(?:media\/)?badge-[^)]+\.png)[^)]*\)/g);
+if (imgBadge) {
+  fail('README still displays ' + imgBadge.length + ' image badge(s) (VS Code 1.70.2 detail page cannot load them): ' + imgBadge.join(' '));
+} else {
+  ok('README displays no image badges (plain text only)');
+}
+
+/* 清理检查：旧徽章素材不该继续留在仓库里。 */
+['media/badge-version.png', 'media/badge-license.png', 'media/badge-platform.png', 'media/badge-version.txt'].forEach(function (rel) {
+  if (fs.existsSync(path.join(ROOT, rel))) { fail('obsolete badge asset still present: ' + rel); }
 });
+if (!bad) { ok('no obsolete badge PNG / sentinel files'); }
 
-const sentinel = path.join(ROOT, 'media', 'badge-version.txt');
-if (!fs.existsSync(sentinel)) {
-  fail('badge-version.txt sentinel missing');
-} else {
-  const recorded = fs.readFileSync(sentinel, 'utf8').trim();
-  if (recorded !== version) {
-    fail('badge version mismatch: image says ' + recorded + ', package.json is ' + version + ' (run npm run badges:refresh)');
-  } else {
-    ok('badge version matches package.json (' + version + ')');
-  }
-}
-
-console.log('\n' + (bad ? bad + ' badge problem(s)' : 'all badges OK (offline)'));
+console.log('\n' + (bad ? bad + ' badge problem(s)' : 'all badges OK (offline, plain text)'));
 if (bad) { process.exitCode = 1; }
