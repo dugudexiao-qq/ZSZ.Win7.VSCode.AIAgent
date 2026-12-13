@@ -2087,6 +2087,42 @@ try {
       'the badge tooltip must surface the scope note');
   });
 
+  check('release notes extract the matching version bullet from README changelog', function () {
+    const { extract } = require('../scripts/changelog');
+    const readme = [
+      '# Title',
+      '<details>',
+      '<summary>各版本更新内容</summary>',
+      '',
+      '- **v1.24.0**：**新功能一句话亮点**。',
+      '  - 细节一',
+      '  - 细节二',
+      '- **v1.23.0**：**上一版亮点**。',
+      '  - 老细节',
+      '</details>',
+      '',
+      '## 卸载'
+    ].join('\n');
+    const entry = extract(readme, '1.24.0');
+    assert.ok(entry && entry.indexOf('**v1.24.0**') !== -1, 'must find the target version');
+    assert.ok(entry.indexOf('细节一') !== -1 && entry.indexOf('细节二') !== -1,
+      'sub-bullets must be included');
+    assert.ok(!/^\s+/.test(entry.split('\n')[1]), 'sub-bullets must be de-indented');
+    assert.strictEqual(entry.indexOf('上一版亮点'), -1, 'must stop at the next version');
+    assert.strictEqual(entry.indexOf('</details>'), -1, 'must stop at the details close');
+    assert.strictEqual(extract(readme, '1.24.0.1'), null,
+      'a dotted-version prefix must not match a different version');
+    assert.strictEqual(extract(readme, '9.9.9'), null, 'missing version returns null');
+  });
+
+  check('publish-release pulls highlights from README before the generic template', function () {
+    const pub = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'publish-release.js'), 'utf8');
+    assert.ok(/require\('\.\/changelog'\)/.test(pub), 'publisher must load the changelog helper');
+    assert.ok(/notesFor\(version\)/.test(pub), 'both hosts must use the README-first notes');
+    assert.ok((pub.match(/notesFor\(version\)/g) || []).length >= 2,
+      'both GitHub and GitCode bodies must prefer README highlights');
+  });
+
   await Promise.all(pending);
 
   console.log('\nAll ' + passed + ' self-tests passed.');

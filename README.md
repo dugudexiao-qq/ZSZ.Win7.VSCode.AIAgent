@@ -1,6 +1,8 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-`Version 1.23.0` · `License MIT` · `Platform Windows 7 SP1 + VS Code 1.70.2` · [源码](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)
+`Version 1.24.0` · `License MIT` · `Platform Windows 7 SP1 + VS Code 1.70.2` · [源码](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)
+
+![聊天面板：用户提问靠右、AI 回答靠左、过程默认折叠、记忆状态常驻](media/screenshot.png)
 
 让 **Windows 7 SP1 + VS Code 1.70.2** 这类无法升级的老机器也能用上 AI Agent 的扩展。对接任意 **OpenAI 兼容的 chat/completions 接口**（本地 llama.cpp / Ollama / LM Studio，或内网模型服务），模型跑在别处，插件负责对话、工具执行与安全约束。
 
@@ -184,6 +186,11 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.24.0**：**GitHub 门面升级：真实界面截图 + 发行版正文直接显示每版改了什么**。
+  - README 顶部加一张聊天面板实拍图（用户提问靠右、AI 回答靠左、过程默认折叠、记忆状态常驻），GitHub 访客打开仓库第一眼就能看清插件长什么样。图由扩展真实 CSS 渲染，随仓库离线托管，不依赖任何外网图床。
+  - 发行版正文不再是清一色的安装模板：`publish-release.js` 现在从 README 变更记录里抽取对应版本的亮点作为正文开头，访客在 Releases 页就能看到每版改了什么；历史 66 个发行版已批量回填。
+  - 仓库补 12 个 topics（windows7 / vscode-extension / offline-ai / local-llm / intranet 等），GitHub 站内搜索可被发现；仓库 homepage 字段补全。
+  - 清理：移除发版脚本里 v1.22.1 后已失效的 shields.io 徽章版本号校正死代码。审计新增截图资产与发行版正文的断言，四套测试全绿。
 - **v1.23.0**：**新增「本对话经验」——用户手动设置、只对当前对话生效的经验**。
   - 现有两类记忆都不满足「只在这场对话里交代」：长期要求是全局永久、自动经验是全局且机器写的。本版补上第三种：用户在当前对话里手写一条要求（如「本对话注释都用中文」「别改 test 目录」），只在当前对话生效。
   - 入口：面板菜单「本对话经验 (N)」或命令「本对话经验：设置/删除」；点开可添加一条、点选删除、清空。消息里带会话 id，后台会话的多轮也各用各的经验。
