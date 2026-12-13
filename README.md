@@ -1,6 +1,6 @@
 # ZSZ.Win7.VSCode.AIAgent
 
-`Version 1.24.0` · `License MIT` · `Platform Windows 7 SP1 + VS Code 1.70.2` · [源码](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)
+`Version 1.24.1` · `License MIT` · `Platform Windows 7 SP1 + VS Code 1.70.2` · [源码](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)
 
 ![聊天面板：用户提问靠右、AI 回答靠左、过程默认折叠、记忆状态常驻](media/screenshot.png)
 
@@ -8,7 +8,7 @@
 
 - 扩展 ID：`dugudexiao.win7-ai-agent` · 作者：dugudexiao
 - 源码：[github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent)（镜像：[GitCode](https://gitcode.com/dugudexiao/zsz.Win7.AIAgent)）
-- 反馈：[GitHub Issues](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/issues) 或 [dugudexiao@sina.com](mailto:dugudexiao@sina.com)
+- 反馈：[GitHub Issues](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/issues) 或 [dugudexiao@qq.com](mailto:dugudexiao@qq.com)
 - 零依赖（CommonJS，无 npm 包），离线 VSIX 安装，MIT 开源
 
 ## 核心特性
@@ -186,6 +186,10 @@ feed 的内容很宽松，认这三种形态之一即可：
 <details>
 <summary>各版本更新内容</summary>
 
+- **v1.24.1**：**修两个静默数据缺陷：流式回答切块丢字、导入文本截断出乱码**。
+  - **BUG-01（严重）**：网关把 CRLF 的 `\r` 和 `\n` 切进两个网络块时，旧解码器对每块单独做换行替换，两边都不成对；拼回后两帧之间隔着 `\r`，两个 `data:` 行被并成一个事件，`JSON.parse` 返回 null，回答里的一段内容静默消失。现在改为在拼接后的缓冲区统一归一化，并把块尾单个 `\r` 挂起等下一块配对；遍历全部 35 个切点验证两帧都能独立还原。
+  - **BUG-02**：导入文本超过 60000 字符时按 UTF-16 码元硬切，切点若落在 emoji 等增补平面字符的高代理之后会留下孤立代理，界面显示成 `\uFFFD`、拼进 JSON 还可能被网关判为非法编码。改用 `pathUtils.safeSliceEnd` 回退一个码元，`chars` 与截断提示同步报真实数量。
+  - 反馈邮箱统一为 `dugudexiao@qq.com`（此前暂缓的改动随本版带上）。selftest 110 项、audit 148 项、UI 68 项及 smoke/key/badges 门禁全绿。
 - **v1.24.0**：**GitHub 门面升级：真实界面截图 + 发行版正文直接显示每版改了什么**。
   - README 顶部加一张聊天面板实拍图（用户提问靠右、AI 回答靠左、过程默认折叠、记忆状态常驻），GitHub 访客打开仓库第一眼就能看清插件长什么样。图由扩展真实 CSS 渲染，随仓库离线托管，不依赖任何外网图床。
   - 发行版正文不再是清一色的安装模板：`publish-release.js` 现在从 README 变更记录里抽取对应版本的亮点作为正文开头，访客在 Releases 页就能看到每版改了什么；历史 66 个发行版已批量回填。
@@ -512,4 +516,4 @@ code --uninstall-extension dugudexiao.win7-ai-agent
 
 Copyright (c) 2026 dugudexiao · 以 [MIT 许可证](./LICENSE) 开源发布。
 
-改进意见与问题反馈：[GitHub Issues](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/issues) 或邮件 [dugudexiao@sina.com](mailto:dugudexiao@sina.com)。
+改进意见与问题反馈：[GitHub Issues](https://github.com/dugudexiao-qq/ZSZ.Win7.VSCode.AIAgent/issues) 或邮件 [dugudexiao@qq.com](mailto:dugudexiao@qq.com)。

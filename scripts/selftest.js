@@ -135,6 +135,28 @@ try {
     assert.strictEqual(JSON.parse(events[1]).b, 2);
   });
 
+  check('SSE decoder keeps CRLF frames separate at every chunk boundary (v1.24.1)', function () {
+    /* cut=16 曾把 \r 与 \n 切到两块：逐块 replace 两边都不成对，
+     * 拼回 buffer 后两帧之间隔着 '\r'，两个 data 行被并成一个事件，
+     * safeParse 返回 null —— 用户看到的是"回答静默少了一段"。 */
+    const stream = 'data: {"a":1}\r\n\r\ndata: {"b":2}\r\n\r\n';
+    for (let cut = 0; cut <= stream.length; cut++) {
+      const decoder = createSseDecoder();
+      let events = decoder.push(stream.slice(0, cut)).concat(decoder.push(stream.slice(cut)));
+      events = events.concat(decoder.flush());
+      assert.strictEqual(events.length, 2, 'cut ' + cut + ': ' + JSON.stringify(events));
+      assert.strictEqual(JSON.parse(events[0]).a, 1, 'cut ' + cut);
+      assert.strictEqual(JSON.parse(events[1]).b, 2, 'cut ' + cut);
+    }
+  });
+
+  check('SSE decoder strips a CR held at the chunk tail before [DONE] (v1.24.1)', function () {
+    const decoder = createSseDecoder();
+    const events = decoder.push('data: {"a":1}\r\n\r\ndata: [DONE]\r').concat(decoder.push('\n\r\n'));
+    assert.strictEqual(events.length, 2, JSON.stringify(events));
+    assert.strictEqual(events[1], '[DONE]', 'a stray CR would break the [DONE] equality check');
+  });
+
   check('request builder targets /v1/chat/completions over https', function () {
     const built = buildRequestOptions({
       config: { baseUrl: 'https://api.example.com/v1/', proxy: '', extraCaFile: '' },
@@ -1050,6 +1072,34 @@ try {
     const csv = fileImport.xlsxToCsv(zip, fileImport.zipEntries(zip));
     assert.ok(/姓名,分数/.test(csv));
     assert.ok(/姓名,98/.test(csv));
+  });
+
+  check('import truncation never leaves an isolated surrogate (v1.24.1)', function () {
+    const limit = fileImport.MAX_TEXT_CHARS;
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zsz-import-'));
+    try {
+      /* 切点正落在 emoji 高代理之后：旧 slice(0, 60000) 留下孤立 \uD83D。 */
+      const file = path.join(dir, 'emoji.txt');
+      fs.writeFileSync(file, 'x'.repeat(limit - 1) + '\u{1F600}' + 'tail', 'utf8');
+      const result = fileImport.readAsText(file);
+      assert.strictEqual(result.truncated, true);
+      assert.strictEqual(result.chars, limit - 1, 'cut must step back one UTF-16 code unit');
+      assert.ok(!lone.test(result.text), 'isolated surrogate in imported text');
+      assert.strictEqual(result.text.slice(limit - 1),
+        '\n[...已截断，仅保留前 ' + (limit - 1) + ' 字符]', 'marker must report the real count');
+
+      /* 恰好在限额内结束的代理对不能被误伤，也不能被标成截断。 */
+      const exact = path.join(dir, 'exact.txt');
+      fs.writeFileSync(exact, 'y'.repeat(limit - 2) + '\u{1F600}', 'utf8');
+      const exactResult = fileImport.readAsText(exact);
+      assert.strictEqual(exactResult.truncated, false);
+      assert.strictEqual(exactResult.chars, limit);
+      assert.ok(!lone.test(exactResult.text));
+      assert.strictEqual(exactResult.text.slice(-2), '\u{1F600}');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   /* ---- safe process construction ---- */

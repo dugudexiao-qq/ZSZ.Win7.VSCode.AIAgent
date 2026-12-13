@@ -37,11 +37,35 @@ function collectSseData(block) {
   return parts;
 }
 
+/* v1.24.1：CRLF 必须在"已拼接的 buffer"上归一化，不能逐 chunk 做。
+ *
+ * 旧代码在 push 里对单个 chunk 执行 replace(/\r\n/g, '\n')。当网关把 \r 与
+ * \n 切进两个网络 chunk（切点落在 \r│\n），两边都不成对，替换不发生；拼回
+ * buffer 后得到 '...}\n\r\ndata: ...'，两个 data 行之间隔着 '\r' 而不是空
+ * 行，collectSseData 于是把两帧并成一个事件，JSON.parse 返回 null ——
+ * 用户看到的就是"回答静默少了一段"。
+ *
+ * 修法：整段 buffer 归一化，并把末尾单个 \r 留在 buffer 里不处理，
+ * 等下一块到来再判断它是否与开头的 \n 组成 CRLF。 */
+function normalizeSseBreaks(text) {
+  const s = String(text);
+  if (s.indexOf('\r') === -1) { return s; }
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (ch !== '\r') { out += ch; continue; }
+    if (i === s.length - 1) { out += ch; break; }  /* 挂起，留给下一块配对 */
+    if (s.charAt(i + 1) === '\n') { i += 1; }
+    out += '\n';                                   /* 裸 \r 也按换行处理 */
+  }
+  return out;
+}
+
 function createSseDecoder() {
   let buffer = '';
   return {
     push: function (chunk) {
-      buffer += String(chunk).replace(/\r\n/g, '\n');
+      buffer = normalizeSseBreaks(buffer + String(chunk));
       const events = [];
       let idx = buffer.indexOf('\n\n');
       while (idx !== -1) {
@@ -54,7 +78,7 @@ function createSseDecoder() {
       return events;
     },
     flush: function () {
-      const parts = collectSseData(buffer.trim());
+      const parts = collectSseData(normalizeSseBreaks(buffer).trim());
       buffer = '';
       return parts.length ? [parts.join('\n')] : [];
     }

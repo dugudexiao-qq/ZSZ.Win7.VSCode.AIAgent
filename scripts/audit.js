@@ -109,6 +109,7 @@ const taskCheck = require('../src/taskCheck');
 const endpoint = require('../src/endpoint');
 const fileImport = require('../src/fileImport');
 const protocol = require('../src/toolProtocol');
+const { createSseDecoder } = require('../src/llmClient');
 
 const results = [];
 function test(name, fn) {
@@ -898,6 +899,30 @@ async function main() {
     const refused = await call('importFile', { path: 'imp/pic.png' });
     assert.ok(/不支持的文件类型/.test(refused), refused);
     assert.ok(/二进制/.test(refused), 'the message must explain why: ' + refused);
+  });
+
+  await test('SSE: CRLF split across network chunks never merges two frames (v1.24.1)', function () {
+    const stream = 'data: {"a":1}\r\n\r\ndata: {"b":2}\r\n\r\n';
+    for (let cut = 0; cut <= stream.length; cut++) {
+      const decoder = createSseDecoder();
+      let events = decoder.push(stream.slice(0, cut)).concat(decoder.push(stream.slice(cut)));
+      events = events.concat(decoder.flush());
+      assert.strictEqual(events.length, 2, 'cut ' + cut + ': ' + JSON.stringify(events));
+      assert.strictEqual(JSON.parse(events[0]).a, 1, 'cut ' + cut);
+      assert.strictEqual(JSON.parse(events[1]).b, 2, 'cut ' + cut);
+    }
+  });
+
+  await test('importFile: 60000 cut at an emoji boundary keeps a valid surrogate pair (v1.24.1)', function () {
+    const limit = fileImport.MAX_TEXT_CHARS;
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const file = path.join(root, 'imp', 'boundary.txt');
+    fs.writeFileSync(file, 'x'.repeat(limit - 1) + '\u{1F600}' + 'tail', 'utf8');
+    const result = fileImport.readAsText(file);
+    assert.strictEqual(result.truncated, true);
+    assert.strictEqual(result.chars, limit - 1);
+    assert.ok(!lone.test(result.text), 'isolated surrogate must not reach the model');
+    assert.ok(result.text.indexOf('仅保留前 ' + (limit - 1) + ' 字符') !== -1);
   });
 
   /* ---------- wave 2: adversarial / non-standard model output ---------- */

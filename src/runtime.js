@@ -182,7 +182,7 @@ function getExtensionInfo() {
     id: manifest.publisher + '.' + manifest.name,
     license: manifest.license,
     year: 2026,
-    email: author && manifest.author.email ? manifest.author.email : 'dugudexiao@sina.com',
+    email: author && manifest.author.email ? manifest.author.email : 'dugudexiao@qq.com',
     target: 'VS Code 1.70.x on Windows 7 (target host: 1.70.2)'
   };
 }

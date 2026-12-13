@@ -13,6 +13,7 @@
 const fs = require('fs');
 const zlib = require('zlib');
 const path = require('path');
+const pathUtils = require('./pathUtils');
 
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const MAX_INFLATED_BYTES = 8 * 1024 * 1024;
@@ -241,14 +242,19 @@ function htmlToText(html) {
   return text;
 }
 
+/* v1.24.1：截断必须按"码位"收口。原来的 clean.slice(0, 60000) 按 UTF-16
+ * 码元切，切点落在 emoji 等增补平面字符的高代理之后时会留下孤立 \uD83D ——
+ * 界面显示成 \uFFFD，拼进 JSON 发给网关还可能被判为非法编码。
+ * 复用 pathUtils.safeSliceEnd 把切点退一个码元，chars 与提示数字同步用 keep。 */
 function finish(text, kind, note) {
   const clean = String(text || '').replace(/\r\n/g, '\n');
   const truncated = clean.length > MAX_TEXT_CHARS;
+  const keep = pathUtils.safeSliceEnd(clean, MAX_TEXT_CHARS);
   return {
-    text: clean.slice(0, MAX_TEXT_CHARS) + (truncated ? '\n[...已截断，仅保留前 ' + MAX_TEXT_CHARS + ' 字符]' : ''),
+    text: clean.slice(0, keep) + (truncated ? '\n[...已截断，仅保留前 ' + keep + ' 字符]' : ''),
     kind: kind,
     note: note || '',
-    chars: Math.min(clean.length, MAX_TEXT_CHARS),
+    chars: keep,
     truncated: truncated
   };
 }
