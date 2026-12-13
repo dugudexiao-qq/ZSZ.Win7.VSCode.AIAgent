@@ -1863,6 +1863,20 @@ async function main() {
     assert.strictEqual(png, MG, 'icon.png must really be a PNG');
   });
 
+  await test('README shows a real chat-panel screenshot (v1.24.0 GitHub growth)', function () {
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+    assert.ok(/!\[[^\]]*\]\(media\/screenshot\.png\)/.test(readme),
+      'README must embed media/screenshot.png so GitHub visitors see the UI');
+    const shot = path.join(__dirname, '..', 'media', 'screenshot.png');
+    assert.ok(fs.existsSync(shot), 'the screenshot asset must exist');
+    const MG = '89504e470d0a1a0a';
+    const magic = fs.readFileSync(shot).slice(0, 8).toString('hex');
+    assert.strictEqual(magic, MG, 'screenshot.png must be a real PNG');
+    assert.ok(fs.statSync(shot).size > 20000, 'screenshot must be a rendered image, not a stub');
+    const ignore = fs.readFileSync(path.join(__dirname, '..', '.vscodeignore'), 'utf8');
+    assert.ok(!/media\/screenshot\.png/.test(ignore), 'the screenshot must not be excluded from the package');
+  });
+
   await test('permission buttons are merged into three, and writable means authorised', function () {
     const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
     const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');

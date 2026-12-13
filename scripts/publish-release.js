@@ -27,6 +27,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const changelog = require('./changelog');
 
 const root = path.resolve(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -121,6 +122,20 @@ function localNotes() {
 
 const NOTES = localNotes();
 
+/* v1.24.0：release 正文优先用 README 里该版本的变更记录，让访客在发行页
+ * 直接看到"这版改了什么"，而不是清一色的安装模板。只有 README 没写这一版
+ * 时才回退到复用已有正文 / 纯版本号。 --notes 显式指定时仍然最高优先。
+ * 读文件放在函数里而非顶部：--tag 指定历史版本时也要按目标版本取。 */
+function notesFor(version) {
+  if (NOTES) return NOTES;
+  const readmePath = path.join(root, 'README.md');
+  if (fs.existsSync(readmePath)) {
+    const entry = changelog.extract(fs.readFileSync(readmePath, 'utf8'), version);
+    if (entry) return entry;
+  }
+  return null;
+}
+
 /* Our own footer is appended below the real notes. When a body is reused from
  * the other host it already carries one — strip it so we do not stack them. */
 function stripFooter(body) {
@@ -212,7 +227,7 @@ async function gcList() {
 function gcBodyFor(tag, ghExisting) {
   const version = tag.replace(/^v/, '');
   const head =
-    NOTES ||
+    notesFor(version) ||
     (ghExisting && typeof ghExisting.body === 'string' && ghExisting.body.trim()
       ? stripFooter(ghExisting.body)
       : null) ||
@@ -390,7 +405,7 @@ async function ghList() {
 
 function ghBodyFor(tag, existing) {
   const version = tag.replace(/^v/, '');
-  const head = NOTES || (existing ? stripFooter(existing.body) : null) || `v${version}`;
+  const head = notesFor(version) || (existing ? stripFooter(existing.body) : null) || `v${version}`;
   return head + footer(version, 'github');
 }
 
@@ -580,30 +595,9 @@ function sortVersions(list) {
     }
   }
 
-  /* v1.18.2：发版时顺手校正 README 徽章里的版本号。
-   *
-   * 为什么放在这里：徽章上的版本号靠人手改，漏一次就是"README 说 1.18.1、
-   * 实际早就 1.19"这种自相矛盾。发版是唯一确定"当前版本是多少"的时刻，
-   * 让它在此时写一次，就再没机会过期。
-   *
-   * 只改 shields.io 的 version 徽章那一处，其余文字不动 ——
-   * README 里其他地方不该出现版本号（安装章节已改成 releases/latest）。 */
-  try {
-    const readmePath = path.join(root, 'README.md');
-    if (fs.existsSync(readmePath)) {
-      const before = fs.readFileSync(readmePath, 'utf8');
-      const after = before.replace(
-        /(badge\/version-)[0-9]+\.[0-9]+\.[0-9]+(-blue)/g,
-        '$1' + manifest.version + '$2'
-      );
-      if (after !== before) {
-        fs.writeFileSync(readmePath, after);
-        console.log(`- README 徽章已校正为 ${manifest.version}（记得随版本一起提交）`);
-      }
-    }
-  } catch (e) {
-    console.log(`- README 徽章校正失败（不影响发版）：${e.message}`);
-  }
+  /* v1.18.2 曾有"发版时校正 shields.io 徽章版本号"的逻辑。v1.22.1 徽章改为
+   * 纯文本后那段正则再不会命中（死代码），已移除；版本徽章现在由
+   * `npm run badges:refresh` 在升版本时单独维护，职责更清楚。 */
 
   console.log(`\n完成：新发布 ${tally.created}，跳过 ${tally.skipped}，失败 ${tally.failed}`);
   if (tally.failed) process.exit(1);

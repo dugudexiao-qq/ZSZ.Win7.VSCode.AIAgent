@@ -1,6 +1,7 @@
 .vscode/**
 .vscode-test/**
 scripts/**
+media/preview.html
 .gitignore
 **/*.map
 **/.DS_Store

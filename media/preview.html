@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZSZ Win7 AI Agent - preview</title>
+<link href="chat.css" rel="stylesheet">
+<style>
+  :root {
+    --vscode-font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --vscode-font-size: 13px;
+    --vscode-editor-font-family: Consolas, "Courier New", monospace;
+    --vscode-foreground: #cccccc;
+    --vscode-editor-background: #1e1e1e;
+    --vscode-input-background: #2a2d2e;
+    --vscode-input-border: #3c3c3c;
+    --vscode-panel-border: #2b2b2b;
+    --vscode-descriptionForeground: #9d9d9d;
+    --vscode-textLink-foreground: #4aa3df;
+    --vscode-editorWarning-foreground: #c9a227;
+    --vscode-errorForeground: #d8665a;
+    --vscode-badge-foreground: #ffffff;
+    --vscode-badge-background: #4d4d4d;
+    --vscode-editorIndentGuide-background: #404040;
+    --vscode-editorError-foreground: #f14c4c;
+    --vscode-inputValidation-errorBackground: rgba(241, 76, 76, 0.1);
+    --vscode-inputValidation-warningBackground: rgba(204, 167, 0, 0.08);
+    --vscode-widget-border: #454545;
+    --vscode-button-background: #0e639c;
+    --vscode-button-foreground: #ffffff;
+    --vscode-scrollbarSlider-background: rgba(121, 121, 121, 0.4);
+  }
+  html, body { width: 420px; height: 640px; }
+  body { border: 1px solid #3c3c3c; }
+  .msg.assistant::before { content: "AI"; }
+  .msg.user::before { content: "你"; }
+  .msg.assistant::before, .msg.user::before {
+    display: block; font-size: 10px; opacity: 0.7; letter-spacing: 0.05em;
+  }
+  .tool-head { font-weight: 600; }
+  .proc-fold { font-size: 11px; opacity: 0.75; border: 1px dashed var(--vscode-panel-border); border-radius: 4px; padding: 3px 8px; margin-bottom: 10px; }
+  pre { margin: 6px 0; padding: 8px; background: #252526; border-radius: 4px; overflow-x: auto; }
+  code { font-family: var(--vscode-editor-font-family); font-size: 12px; color: #d4d4d4; }
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <span class="title" title="ZSZ · AI Agent">ZSZ · AI Agent</span>
+  <span id="keystate" class="badge" style="font-size:10px;padding:1px 6px;border-radius:9px;background:#375623;color:#d7f0bd" title="连接正常">已连接</span>
+  <button id="menuToggle" class="iconbtn menu-toggle" title="选项" aria-label="选项">···</button>
+  <span class="flags" role="group" aria-label="运行选项">
+    <button class="flag" type="button">权限：可写 ▾</button>
+    <button class="flag" type="button">确认：都问 ▾</button>
+    <button class="flag" type="button">子任务：关</button>
+  </span>
+</div>
+
+<div class="membar" role="progressbar" aria-valuenow="34" aria-valuemin="0" aria-valuemax="100">
+  <div class="membar-track"><div class="membar-fill" style="width:34%"></div></div>
+  <span class="membar-text">记忆 · 完整保留 34%</span>
+</div>
+
+<div id="messages" aria-live="polite">
+
+  <div class="msg user"><div class="msg-body">帮我看下这个 Python 脚本为什么报表是空的</div></div>
+
+  <div class="msg assistant conclusion-done"><div class="msg-body">
+    <p>定位到了：<code>read_excel</code> 读的是第一个 sheet，但你的数据在 <code>Sheet2</code>。改成指定 sheet 即可：</p>
+<pre><code>df = pd.read_excel("report.xlsx", sheet_name="Sheet2")
+print(df.head())</code></pre>
+    <p>两处都改掉就能正常出表了。</p>
+  </div></div>
+
+  <div class="proc-fold">▸ 3 个过程（2 次工具调用 · 1 次思考）已折叠 · 点开查看</div>
+
+</div>
+
+<div class="statusbar">
+  <span class="pdot"></span><span class="ptext">就绪</span>
+  <button class="proc-toggle" type="button">隐藏过程</button>
+</div>
+
+<div class="composer">
+  <div class="input-wrap">
+    <textarea id="input" rows="2" placeholder="输入消息…">把路径改成绝对路径</textarea>
+    <button id="inputResizer" class="input-resizer" type="button" title="拖动调整高度"></button>
+  </div>
+  <div class="row">
+    <button id="send" class="primary">Send</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="schedbtn">定时</button>
+    <button id="importbtn">Import</button>
+    <button id="exportbtn">Save</button>
+    <button class="sess-btn" type="button">切换对话</button>
+  </div>
+</div>
+
+</body>
+</html>
