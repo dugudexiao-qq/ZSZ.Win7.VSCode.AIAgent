@@ -279,6 +279,7 @@ class ChatViewProvider {
     this._history = s.history;
     this._attachments = [];
     this._lastAnswer = '';
+    this._rebindViews(s.id);
     this._syncBusyToViews();
     this._publishSessions();
     this._saveSessions();
@@ -301,6 +302,10 @@ class ChatViewProvider {
     s.unreadDone = false;
     this._attachments = [];
     this._lastAnswer = '';
+    /* v1.24.2：把视图锚定到新会话。前端 ready 不带 sid，entry.sessionId
+     * 首次就绪后被钉死；不重绑的话，切到 B 后从面板发的消息仍按 A 处理，
+     * A 在跑就被 queueRejected 打回队列 —— 表现出来就是"新对话也要排队"。 */
+    this._rebindViews(s.id);
     /* 切回来时把"这个会话是否在跑"同步给面板：它可能在后台跑了很久。 */
     this._syncBusyToViews();
     this._publishSessions();
@@ -333,6 +338,7 @@ class ChatViewProvider {
       this._history = this._sessions[0].history;
       this._attachments = [];
       this._lastAnswer = '';
+      this._rebindViews(this._activeId);
       this._replay();
     }
     this._publishSessions();
@@ -1133,13 +1139,32 @@ class ChatViewProvider {
     this._setBusy(value);
   }
 
+  /* v1.24.2：用户切到别的会话后，把每个视图锚定的会话跟着改过去。
+   *
+   * 前端 ready 不带 sid（media/chat.js 末尾只发 {type:'ready'}），所以
+   * entry.sessionId 在首次就绪时被钉死成当时的 _activeId，之后不再变。
+   * 单面板场景没问题（视图跟着 _activeId 切屏），但发送归属依赖它：
+   * _beginTurn 优先用 entry.sessionId，切到 B 后发的消息仍算在 A 头上，
+   * A 正在跑就被 queueRejected 打回前端队列 —— 用户看到的就是
+   * "切了对话，新对话还要排队"。
+   *
+   * 与"后台事件定向投递"并不冲突：_postToSession 判定的是**这一轮事件
+   * 属于哪个会话**（用发射事件时传进来的 sid），entry.sessionId 只是
+   * "这个视图此刻显示哪个会话"。用户在 A 发起、切到 B、A 后台继续跑时，
+   * A 的事件按 A 的 sid 投给仍锚定 A 的视图；没有别的视图锚定 A 就走
+   * bgActivity（发列表刷新），绝不把正文写进 B 的屏幕。重绑只改"当前显示"
+   * 的语义，让新会话的发送落对新会话。 */
+  _rebindViews(id) {
+    const sid = String(id || this._activeId || '');
+    this._views.forEach(function (entry) { entry.sessionId = sid; });
+  }
+
   /* 切会话后把"这一轮在不在跑"告诉面板：切回一个后台仍在跑的会话，
    * 界面要立刻显示 Stop 和计时器，而不是空等。
    *
-   * 注意不要动 entry.sessionId —— 它是"这个视图锚定哪个会话"的归属标记，
-   * 一旦跟着 _activeId 改，_postToSession 就再也分不清后台事件该投给谁，
-   * 后台会话的正文会串到前台来。视图切换由前端自己处理（它收到 sessions
-   * 消息后自己重绘），宿主只需要把忙碌态推过去。 */
+   * entry.sessionId 由 _rebindViews 在切换时更新，代表"这个视图现在显示
+   * 哪个会话"；它和"某一轮事件属于哪个会话"是两回事，后者始终用事件自带
+   * 的 sid 判定，因此后台会话的正文不会串到前台屏幕上。 */
   _syncBusyToViews() {
     const self = this;
     const sid = String(this._activeId || '');

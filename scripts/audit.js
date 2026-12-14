@@ -1740,6 +1740,17 @@ async function main() {
     /* 退出时要把所有会话的令牌都取消。 */
     assert.ok(/this\._runningIds\.forEach/.test(cv),
       'dispose must cancel every running session, not just the active one');
+    /* v1.24.2：切/新建/删除会话都要把视图重绑到新会话，否则从新会话发的
+     * 消息仍按旧会话算，旧会话在跑就被 queueRejected 打回队列（表现为
+     * "切了对话，新对话也要排队"）。 */
+    assert.ok(/switchSession\(id\) \{[\s\S]{0,500}this\._rebindViews\(s\.id\)/.test(cv),
+      'switchSession must rebind views to the new conversation');
+    assert.ok(/newSession\(\) \{[\s\S]{0,900}this\._rebindViews\(s\.id\)/.test(cv),
+      'newSession must rebind views to the new conversation');
+    assert.ok(/this\._rebindViews\(this\._activeId\)/.test(cv),
+      'deleting the active conversation must rebind views to the replacement');
+    assert.ok(/entry\.sessionId = sid/.test(cv),
+      '_rebindViews must actually write the new session onto each view entry');
   });
 
   await test('skill evaluation scripts exist and actually gate on recall + precision', function () {

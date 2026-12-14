@@ -898,6 +898,52 @@ async function main() {
     registeredProvider.switchSession(sidA);
   }
 
+  /* v1.24.2：切到空闲会话后发消息，不能被打回队列。
+   * 根因：视图 entry.sessionId 在首次 ready 时钉死成当时的 activeId，
+   * 切换后不重绑，_beginTurn 仍按旧会话算 —— 旧会话在跑就被 queueRejected
+   * 打回前端队列，用户看到的就是"新对话也要排队"。 */
+  {
+    /* 记下进入本块时的 active，测完恢复，避免影响后面的删除用例。 */
+    const sidBeforeRebind = registeredProvider._activeId;
+    /* 起步会话 A：视图钉死到它，并让它忙起来。 */
+    const sidA2 = registeredProvider._activeId;
+    const viewEntry = registeredProvider._views[0];
+    assert.ok(viewEntry, 'a view must be attached for this assertion');
+    viewEntry.sessionId = sidA2;
+    const runA2 = registeredProvider._run(sidA2);
+    runA2.cts = { token: {}, cancel: function () {}, dispose: function () {} };
+
+    /* 用户新开对话 B：newSession 必须把视图重绑到 B。 */
+    registeredProvider.newSession();
+    const sidB2 = registeredProvider._activeId;
+    assert.notStrictEqual(sidB2, sidA2, 'newSession must switch to a different conversation');
+    assert.strictEqual(viewEntry.sessionId, sidB2,
+      'newSession must rebind the view to the new conversation');
+    assert.ok(!registeredProvider.isSessionBusy(sidB2), 'the new conversation must be idle');
+
+    /* 打回队列的两个前提：视图仍锚定忙着的 A、B 自己不忙。重绑后前者已消除：
+     * _beginTurn 优先用 entry.sessionId，现在它指向空闲的 B，不会被 queueRejected。 */
+    assert.strictEqual(viewEntry.sessionId, sidB2, 'view must point at the idle conversation');
+    assert.ok(registeredProvider.isSessionBusy(sidA2) === true,
+      'the background conversation A must remain busy throughout');
+    assert.ok(!registeredProvider.isSessionBusy(sidB2), 'B must stay idle so its send is accepted');
+
+    /* switchSession 路径：切到一个非当前的会话也要重绑视图。 */
+    const sidC2 = registeredProvider._sessions.filter(function (s) {
+      return s.id !== registeredProvider._activeId;
+    })[0].id;
+    registeredProvider.switchSession(sidC2);
+    assert.strictEqual(viewEntry.sessionId, sidC2,
+      'switchSession must rebind the view to the conversation being switched to');
+
+    /* 清理：释放手工令牌，恢复进入本块时的 active 会话。 */
+    registeredProvider._runs[sidA2].cts = null;
+    if (registeredProvider._findSession(sidBeforeRebind)) {
+      registeredProvider.switchSession(sidBeforeRebind);
+    }
+    console.log('  PASS  new/switch session rebinds the view so new messages are not queued');
+  }
+
   /* 删除：删掉非当前会话只减一条；删掉当前会话要切到剩下的第一个 */
   const before = switched;
   events.length = 0;
