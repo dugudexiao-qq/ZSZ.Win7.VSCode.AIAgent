@@ -1248,7 +1248,8 @@ button.sess-item.sess-new:hover {
   background: var(--vscode-panel-border, var(--vscode-menu-separatorBackground, rgba(128, 128, 128, 0.35)));
 }
 
-/* × 平时隐身，悬停整行或键盘聚焦时才出现，免得列表看起来一堆按钮 */
+/* ✎ / × 平时隐身，悬停整行或键盘聚焦时才出现，免得列表看起来一堆按钮 */
+button.sess-ren,
 button.sess-del {
   flex: 0 0 auto;
   width: 18px;
@@ -1265,9 +1266,16 @@ button.sess-del {
   opacity: 0;
 }
 
+.sess-row:hover button.sess-ren,
 .sess-row:hover button.sess-del,
+button.sess-ren:focus,
 button.sess-del:focus {
   opacity: 1;
+}
+
+button.sess-ren:hover {
+  color: var(--c-accent, var(--vscode-textLink-foreground, #3794ff));
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.3));
 }
 
 button.sess-del:hover {

@@ -280,8 +280,11 @@ class ChatViewProvider {
     this._attachments = [];
     this._lastAnswer = '';
     this._rebindViews(s.id);
-    this._syncBusyToViews();
+    /* v1.24.3：先发 sessions（前端据此切到新会话、载入它的队列快照），
+     * 再发 busy（带新会话 sid）—— 顺序反了前端会在旧会话上下文里收到
+     * 新会话的忙碌态，切屏后被清掉，Stop 按钮和计时器就不出现。 */
     this._publishSessions();
+    this._syncBusyToViews();
     this._saveSessions();
     this._replay();
   }
@@ -306,9 +309,11 @@ class ChatViewProvider {
      * 首次就绪后被钉死；不重绑的话，切到 B 后从面板发的消息仍按 A 处理，
      * A 在跑就被 queueRejected 打回队列 —— 表现出来就是"新对话也要排队"。 */
     this._rebindViews(s.id);
+    /* v1.24.3：先发 sessions 让前端切屏、载入目标会话的队列快照，
+     * 再发 busy 同步这一屏的忙碌态（顺序反了会被 switchScreen 清掉）。 */
+    this._publishSessions();
     /* 切回来时把"这个会话是否在跑"同步给面板：它可能在后台跑了很久。 */
     this._syncBusyToViews();
-    this._publishSessions();
     this._saveSessions();
     this._replay();
     /* 这个会话如果还有另一轮在后台跑，把已生成的正文补上，别让用户对着
@@ -343,6 +348,44 @@ class ChatViewProvider {
     }
     this._publishSessions();
     this._saveSessions();
+  }
+
+  /* 前端点「改名」：弹输入框，预填当前标题，确认后落到指定会话。
+   * 用 showInputBox 而不是前端 prompt —— webview 里的 prompt 在 1.70.2
+   * 可能被 CSP 拦掉，宿主弹窗稳定且能复用 escape 取消语义。 */
+  async promptRenameSession(id) {
+    const s = this._findSession(String(id || ''));
+    if (!s) { return; }
+    const picked = await vscode.window.showInputBox({
+      prompt: '给这个对话起个名字（只改显示标题，不影响对话内容）',
+      value: s.title && s.title !== '新对话' ? s.title : '',
+      placeHolder: '例如：报价单核对',
+      ignoreFocusOut: true
+    });
+    if (picked === undefined) { return; }
+    const clean = String(picked || '').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      vscode.window.showInformationMessage(runtime.getExtensionInfo().name + ': 名字不能为空，已保留原标题。');
+      return;
+    }
+    this.renameSession(s.id, clean);
+  }
+
+  /* v1.24.3：用户手动给对话改名。与 _touchSessionTitle 的自动命名不同，
+   * 这里允许改成任意非空文本（含已经自动命名过的会话）。
+   * 显式 sid：列表里每一行都能改名，不限于当前会话。
+   * 返回 true 表示真的改了（供测试与提示用）。 */
+  renameSession(id, title) {
+    const s = this._findSession(String(id || ''));
+    if (!s) { return false; }
+    const clean = String(title || '').replace(/\s+/g, ' ').trim();
+    if (!clean) { return false; }
+    s.title = pathUtils.clip(clean, 28);
+    s.updatedAt = Date.now();
+    this._saveSessions();
+    /* 标题变了要立刻刷新列表，否则要等下一次切换才看得到新名字。 */
+    this._publishSessions();
+    return true;
   }
 
   /* 首条消息当会话名，列表里才认得出是哪一轮对话。
@@ -1104,9 +1147,18 @@ class ChatViewProvider {
       return;
     }
     const active = String(this._activeId || '');
-    /* 控制类消息必须送达所有视图：done 不发下去，前端排队的那条会永远等着；
-     * error / busy 不发，界面会一直显示"在跑"。它们不带正文，不会串内容。 */
-    const CONTROL = { done: 1, error: 1, busy: 1, queueRejected: 1, sessions: 1 };
+    /* v1.24.3：**done / error 绝不能广播。**
+     * 它们是"这一轮结束/失败"的收尾信号：前端收到会收起思考过程、标记完成、
+     * 关掉 Stop、pump 队列。A 在后台跑完若把 done 广播给正在显示 B 的视图，
+     * B 的过程就被 A 的收尾信号收掉 —— 这正是"切换对话后思考过程交叉错乱"。
+     * 现在所有事件（含 done/error）一律按 sid 定向：只有锚定该会话的视图收到
+     * 完整事件；用户已切走、没有视图锚定 A 时，A 的 done 走 bgActivity，前端
+     * 只刷新会话列表（含未读标记），绝不碰 B 的屏幕。
+     *
+     * 剩下这几个仍属"全局控制"，本就不经过 _postToSession 以正文形式投递：
+     * busy / sessions 走 _post 广播，queueRejected 走 _postTo 定向发给发起视图。
+     * 保留在此仅为语义清晰 —— 它们不带正文，即便广播也不会串内容。 */
+    const CONTROL = { busy: 1, queueRejected: 1, sessions: 1 };
     const isControl = Boolean(payload && CONTROL[payload.type]);
     this._views.forEach(function (entry) {
       const shown = entry.sessionId ? String(entry.sessionId) : active;
@@ -1274,9 +1326,8 @@ class ChatViewProvider {
       case 'clear':
         this.clearHistory();
         break;
-      case 'newSession':
-        this.newSession();
-        break;
+      case 'newSession': this.newSession(); break;
+      case 'renameSession': return this.promptRenameSession(String(msg.id || ''));
       case 'switchSession':
         this.switchSession(String(msg.id || ''));
         break;

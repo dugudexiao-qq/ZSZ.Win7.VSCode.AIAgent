@@ -1734,9 +1734,17 @@ async function main() {
     /* 事件投递必须按会话过滤，否则 A 的正文会串到 B 的面板。 */
     assert.ok(/_postToSession/.test(cv), 'events must go through per-session delivery');
     assert.ok(/bgActivity/.test(cv), 'other sessions must only receive a background ping, never the body');
-    /* 控制消息（done/error）必须广播，否则排队的那条永远等不到。 */
-    assert.ok(/const CONTROL = \{ done: 1, error: 1/.test(cv),
-      'control messages must reach every view or the queue stalls');
+    /* v1.24.3：done/error 绝不能进广播集合 —— 它们是收尾信号，串给正在看
+     * 别的会话的视图会把那屏的过程错误收口、状态错乱（交叉错乱）。改成按 sid
+     * 定向；定时任务走的 broadcast 分支不经这里，不受影响。 */
+    assert.ok(!/const CONTROL = \{[^}]*\bdone\b/.test(cv),
+      'done must NOT be broadcast: it would end the wrong conversation turn on screen');
+    assert.ok(!/const CONTROL = \{[^}]*\berror\b/.test(cv),
+      'error must NOT be broadcast: it would corrupt the wrong conversation screen');
+    /* 会话切换/新建必须先发 sessions 再发 busy，否则前端在旧屏上下文里
+     * 收到新会话的忙碌态，切屏后状态被清掉。 */
+    assert.ok(/this\._publishSessions\(\);[\s\S]{0,200}this\._syncBusyToViews\(\)/.test(cv),
+      'sessions must be published before busy so the frontend switches screen first');
     /* 退出时要把所有会话的令牌都取消。 */
     assert.ok(/this\._runningIds\.forEach/.test(cv),
       'dispose must cancel every running session, not just the active one');
@@ -1751,6 +1759,33 @@ async function main() {
       'deleting the active conversation must rebind views to the replacement');
     assert.ok(/entry\.sessionId = sid/.test(cv),
       '_rebindViews must actually write the new session onto each view entry');
+  });
+
+  await test('v1.24.3: user rename + per-session queue isolation', function () {
+    const cv = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatView.js'), 'utf8');
+    const chat = fs.readFileSync(path.join(__dirname, '..', 'media', 'chat.js'), 'utf8');
+
+    /* 改名：宿主方法 + 消息入口 + 前端按钮。 */
+    assert.ok(/renameSession\(id, title\) \{/.test(cv),
+      'host must expose renameSession(id, title)');
+    assert.ok(/case 'renameSession':/.test(cv),
+      'host must handle the renameSession message');
+    assert.ok(/promptRenameSession/.test(cv),
+      'rename must go through a showInputBox prompt');
+    assert.ok(/s\.title = pathUtils\.clip\(clean, 28\)/.test(cv),
+      'rename must clip the title to the same 28-char limit as auto-naming');
+    assert.ok(/type: 'renameSession'/.test(chat) && /sess-ren/.test(chat),
+      'frontend session row must offer a rename button');
+
+    /* 队列按会话隔离：切换存回旧会话、载入新会话，不再全局清空。 */
+    assert.ok(/queueStates = Object\.create\(null\)/.test(chat),
+      'frontend queue state must be keyed by session id');
+    assert.ok(/saveQueueSlots\(prev\)[\s\S]{0,120}loadQueueSlots\(activeSessionId\)/.test(chat),
+      'switchScreen must save the outgoing queue and load the incoming one');
+    assert.ok(!/loadQueueSlots\(activeSessionId\);[\s\S]{0,600}queue = \[\];/.test(chat),
+      'switchScreen must NOT wipe the just-loaded queue');
+    assert.ok(/if \(queue\.length && !queuePaused\) \{ setTimeout\(pumpQueue, 60\)/.test(chat),
+      'returning to an idle session must drain its leftover queue');
   });
 
   await test('skill evaluation scripts exist and actually gate on recall + precision', function () {

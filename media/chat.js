@@ -93,6 +93,35 @@
   /* 与宿主 chatView.js 同一个基准：定时任务的 seq 从此开始，
    * 保证它们默认排在所有待发送条目之后。 */
   var NET_SEQ_BASE = 100000;
+  /* v1.24.3：待发队列按会话隔离。以前 queue 是全局单例，切一次对话就清空
+   * ——A 会话忙时排的几条，切到 B 再回来全没了，而且 B 也会看到 A 的排队。
+   * 现在每个会话各存一份 slots，switchScreen 只切换当前引用，队列各自保留、
+   * 互不串台。queueSeq 仍是全局单调序号（只要唯一即可，不必按会话分段）。 */
+  var queueStates = Object.create(null);
+  function queueSlots(sid) {
+    var k = String(sid || '_');
+    if (!queueStates[k]) {
+      queueStates[k] = { items: [], paused: false, userPaused: false, streak: 0, lastErr: '' };
+    }
+    return queueStates[k];
+  }
+  function saveQueueSlots(sid) {
+    if (!sid) { return; }
+    var s = queueSlots(sid);
+    s.items = queue;
+    s.paused = queuePaused;
+    s.userPaused = userPaused;
+    s.streak = timeoutStreak;
+    s.lastErr = lastErrorKind;
+  }
+  function loadQueueSlots(sid) {
+    var s = queueSlots(sid);
+    queue = s.items;
+    queuePaused = s.paused;
+    userPaused = s.userPaused;
+    timeoutStreak = s.streak;
+    lastErrorKind = s.lastErr;
+  }
   var queue = [];
   var queuePaused = false;
   /* 用户亲手点的暂停（v1.15.0）：与「因为报错自动挂起」区分开。以前一轮成功
@@ -1819,6 +1848,19 @@
         vscode.postMessage({ type: 'switchSession', id: s.id });
       });
 
+      /* v1.24.3：改名按钮。与删除并排，平时隐身、悬停/聚焦才出现，
+       * 名字已经能手动改，不再只能由首条消息自动命名。 */
+      var ren = document.createElement('button');
+      ren.type = 'button';
+      ren.className = 'sess-ren';
+      ren.title = '改名这个对话';
+      ren.setAttribute('aria-label', '改名对话：' + (s.title || '新对话'));
+      ren.textContent = '✎';
+      ren.addEventListener('click', function (e) {
+        e.stopPropagation();   // 别触发切换
+        vscode.postMessage({ type: 'renameSession', id: s.id });
+      });
+
       var del = document.createElement('button');
       del.type = 'button';
       del.className = 'sess-del';
@@ -1831,6 +1873,7 @@
       });
 
       row.appendChild(item);
+      row.appendChild(ren);
       row.appendChild(del);
       sessionMenu.appendChild(row);
     });
@@ -1841,6 +1884,10 @@
     activeSessionId = id || '';
     if (prev === activeSessionId) { return; }
     if (prev) { snapshots[prev] = messagesEl.innerHTML || ''; }
+    /* v1.24.3：把上一屏的待发队列连同暂停/超时计数存回它自己的会话，
+     * 再载入目标会话那份 —— 排队需求跟着对话走，切回来还在、不串台。 */
+    saveQueueSlots(prev);
+    loadQueueSlots(activeSessionId);
     var snap = snapshots[activeSessionId];
     messagesEl.textContent = '';
     if (snap) {
@@ -1857,10 +1904,8 @@
     resetSegs();
     attachments = [];
     renderAttachments();
-    queue = [];
-    queuePaused = false;
-    timeoutStreak = 0;
-    lastErrorKind = '';
+    /* v1.24.3：不再 queue = [] —— 上面 loadQueueSlots 已载入本会话的队列。
+     * userPaused 也跟着走：每个会话记住自己有没有被用户手动暂停。 */
     renderTasks();
     /* 换会话就是换了一屏内容：看到最新一条并恢复跟随，别沿用上一屏
      * 「停在中间」的滚动位置。 */
@@ -2940,6 +2985,11 @@
         } else {
           setBusy(false);
           stopTimer(msg.elapsedMs);
+          /* v1.24.3：切回一个「后台已跑完、但本会话还有排队」的对话时，
+           * busy(false) 是这屏收到的结束信号（那一轮的 done 当时被定向成了
+           * bgActivity，前端没 pump 过）。这里补一次，队列才不会干等。
+           * 队列为空时 pumpQueue 是空操作，不影响普通的切屏。 */
+          if (queue.length && !queuePaused) { setTimeout(pumpQueue, 60); }
         }
         break;
       case 'phase':
@@ -3220,10 +3270,19 @@
         hadError = false;
         lastCheck = null;
         resetToolDedupe();
+        /* v1.24.3：清空当前会话的队列，并同步覆盖它的 slots，
+         * 否则切走再切回 loadQueueSlots 会把已清的队列又读回来。 */
         queue = [];
         queuePaused = false;
+        userPaused = false;
         timeoutStreak = 0;
         lastErrorKind = '';
+        if (activeSessionId) {
+          queueStates[String(activeSessionId)] = {
+            items: queue, paused: queuePaused, userPaused: userPaused,
+            streak: timeoutStreak, lastErr: lastErrorKind
+          };
+        }
         renderTasks();
         attachments = [];
         renderAttachments();

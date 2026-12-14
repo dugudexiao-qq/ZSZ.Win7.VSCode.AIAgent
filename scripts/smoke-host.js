@@ -944,6 +944,57 @@ async function main() {
     console.log('  PASS  new/switch session rebinds the view so new messages are not queued');
   }
 
+  /* v1.24.3：改名要落到指定会话、并立刻刷新列表。 */
+  {
+    const target = registeredProvider._sessions[1] || registeredProvider._sessions[0];
+    const oldTitle = target.title;
+    nextInputBoxValue = '  周报  核对  ';   // 多空格要被压成一个
+    events.length = 0;
+    await viewMessageHandler({ type: 'renameSession', id: target.id });
+    assert.strictEqual(target.title, '周报 核对', 'rename must trim/collapse whitespace and persist on the target session');
+    const renamed = events.filter(function (m) { return m.type === 'sessions'; }).pop();
+    assert.ok(renamed && renamed.items.some(function (s) {
+      return s.id === target.id && s.title === '周报 核对';
+    }), 'rename must republish the session list immediately');
+    /* 空名字要被拒，保留原标题。 */
+    nextInputBoxValue = '   ';
+    await viewMessageHandler({ type: 'renameSession', id: target.id });
+    assert.strictEqual(target.title, '周报 核对', 'blank rename must be rejected');
+    nextInputBoxValue = undefined;          // 取消（Esc）
+    await viewMessageHandler({ type: 'renameSession', id: target.id });
+    assert.strictEqual(target.title, '周报 核对', 'cancelled rename must be a no-op');
+    /* 复位标题，免得污染后续依赖标题的用例。 */
+    registeredProvider.renameSession(target.id, oldTitle || '新对话');
+    console.log('  PASS  renameSession updates the target title, trims whitespace and republishes');
+  }
+
+  /* v1.24.3：后台会话的 done/error 绝不能作为控制消息串到正在显示别的会话的视图。
+   * 修复前它们在 CONTROL 集合里全广播，前端零 sid 检查 → A 的收尾把 B 的
+   * 思考过程错误收口。修复后按 sid 定向：非归属视图只收到 bgActivity。 */
+  {
+    const viewEntry = registeredProvider._views[0];
+    assert.ok(viewEntry, 'a view must be attached');
+    const sidFront = registeredProvider._activeId;
+    viewEntry.sessionId = sidFront;
+    const sidBack = registeredProvider._sessions.filter(function (s) {
+      return s.id !== sidFront;
+    })[0].id;
+    events.length = 0;
+    registeredProvider._emitTurn(sidBack, false, { type: 'done' }, false);
+    registeredProvider._emitTurn(sidBack, false, { type: 'error', text: '后台失败' }, false);
+    const bodyToFront = events.filter(function (m) {
+      return (m.type === 'done' || m.type === 'error') && String(m.sid) === String(sidBack);
+    });
+    assert.strictEqual(bodyToFront.length, 0,
+      'background session done/error must NOT be delivered as control events to the front view');
+    const pings = events.filter(function (m) {
+      return m.type === 'bgActivity' && String(m.sid) === String(sidBack);
+    });
+    assert.ok(pings.length >= 2,
+      'background session must send bgActivity pings so the list refreshes (done + error)');
+    console.log('  PASS  background done/error are downgraded to bgActivity, no cross-talk to front screen');
+  }
+
   /* 删除：删掉非当前会话只减一条；删掉当前会话要切到剩下的第一个 */
   const before = switched;
   events.length = 0;
