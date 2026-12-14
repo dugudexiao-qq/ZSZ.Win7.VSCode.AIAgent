@@ -287,6 +287,21 @@ function evaluate(input) {
     return mk('done', 'none', '只读动作已完成，无需自检卡片', '', evidence, context);
   }
 
+  /* 8.5（v1.24.4）：有成功，但同一轮里也有失败或被拦。
+   * 旧逻辑只看 okCount>0 就打绿标「已完成」——截图里 8 次调用成功 4 次、
+   * 失败 3 次、被拦 1 次仍显示纯绿标，用户会误以为整件事全做成了。
+   * 这里降级为 warn，把失败/被拦数写进正文，引导对照上方记录核对。
+   * 不触发自动重试：动作确实做了，重试整轮反而可能重复已生效的写入。 */
+  if (stats.failCount || stats.blockedCount) {
+    var problems = [];
+    if (stats.failCount) { problems.push('失败 ' + stats.failCount + ' 次'); }
+    if (stats.blockedCount) { problems.push('被拦 ' + stats.blockedCount + ' 次'); }
+    return mk('partial', 'warn', '部分动作完成，另有步骤没成功',
+      '工具调用 ' + stats.toolCount + ' 次：成功 ' + stats.okCount + ' 次，' + problems.join('、') +
+      '。请对照上方记录确认失败的步骤是否影响结果。',
+      evidence, context);
+  }
+
   /* 9. 有成功动作、写入也核对到了。 */
   return mk('done', 'ok', '有实际动作，已完成',
     '工具调用 ' + stats.toolCount + ' 次（成功 ' + stats.okCount + ' 次）' +

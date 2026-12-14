@@ -13,7 +13,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const { chatCompletion, classifyError } = require('./llmClient');
-const { parseToolCall, parseToolCalls, hasBrokenToolTemplate, extractJsonObjects } = require('./toolProtocol');
+const { parseToolCall, parseToolCalls, hasBrokenToolTemplate, extractJsonObjects, isBareToolTagLine } = require('./toolProtocol');
 const pathUtils = require('./pathUtils');
 const rules = require('./rules');
 const lessons = require('./lessons');
@@ -938,6 +938,8 @@ function stripToolTemplateFragments(text) {
     if (/<\s*\/?\s*(?:[｜|\s]{0,4}DSML[｜|\s]{0,4}\s*)?(?:invoke|parameter|tool_call|calls|function)\b/i.test(line)) { return false; }
     // DeepSeek 特殊 token 泄漏（全角 ｜ + 拉丁字母，如 <｜tool / <｜User｜>）
     if (/<[｜][A-Za-z]/.test(line)) { return false; }
+    // v1.24.4：独占一行的裸工具名标签（<runCommand> 等），与 hasBrokenToolTemplate 同一口径
+    if (isBareToolTagLine(line)) { return false; }
     // 提取不出平衡块的残缺调用 JSON（截断形态）
     if (/"tool"\s*:\s*"[^"]+"\s*:\s*\{/.test(line)) { return false; }
     return true;

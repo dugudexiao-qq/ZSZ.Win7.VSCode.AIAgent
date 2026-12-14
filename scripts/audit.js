@@ -542,6 +542,24 @@ async function main() {
     assert.strictEqual(protocol.hasBrokenToolTemplate('任务完成，runCommand 已执行 2 次。'), false);
   });
 
+  await test('bare tool-name tag on its own line is a broken template (v1.24.4 screenshot regression)', function () {
+    // 真机截图：模型解释完乱码问题后，把 <runCommand> 开标签当正文吐出来，
+    // 无参数、无闭合。旧检测只认 DSML/invoke/tool_call/function 标签，裸工具名
+    // 漏检 → 原文直接显示给用户。现在须识别为坏模板，两处口径共用一份工具名清单。
+    const leak = 'PowerShell 的 Get-Content 把 UTF-8 中文显示成乱码（编码问题）。\n' +
+      '我改用 cmd 的 type（字节透传，中文正常）。先确认 cmd 的实际工作目录。\n<runCommand>';
+    assert.strictEqual(protocol.parseToolCalls(leak).length, 0, 'no recoverable call from a bare tag');
+    assert.strictEqual(protocol.hasBrokenToolTemplate(leak), true, 'bare tool tag must trigger format retry');
+    assert.strictEqual(agent.stripToolTemplateFragments(leak),
+      'PowerShell 的 Get-Content 把 UTF-8 中文显示成乱码（编码问题）。\n' +
+      '我改用 cmd 的 type（字节透传，中文正常）。先确认 cmd 的实际工作目录。',
+      'display layer must strip the leaked tag but keep the prose');
+    // 防误伤：句中提到写法、普通 XML/HTML 标签、纯文字总结都不算坏模板
+    assert.strictEqual(protocol.hasBrokenToolTemplate('正文里提到 <runCommand> 这种写法是可以的'), false);
+    assert.strictEqual(protocol.hasBrokenToolTemplate('<div>一段 HTML</div>'), false);
+    assert.strictEqual(protocol.hasBrokenToolTemplate('总结：runCommand 已执行 2 次。'), false);
+  });
+
   await test('missing-"args" shorthand JSON is repaired and executed (v1.9.1 real log regression)', function () {
     // 真机记录（v1.9.1 时期）：模型输出 {"tool":"runCommand":{"shell":...}}，
     // tool 值后直接跟冒号、漏了 "args": 键——JSON.parse 失败，坏模板检测也
@@ -751,6 +769,30 @@ async function main() {
   await test('taskCheck: pure question stays silent', function () {
     const v = taskCheck.evaluate({ userText: '这个插件支持哪些工具？', answer: '支持 9 个工具。', trace: { rounds: 1, tools: [], writeChecks: [] } });
     assert.strictEqual(v.level, 'none');
+  });
+
+  await test('taskCheck: partial success with failures is warn not green done (v1.24.4 screenshot regression)', function () {
+    // 真机截图：8 次调用成功 4 / 失败 3 / 被拦 1，旧逻辑只看 okCount>0
+    // 就打绿标「有实际动作，已完成」，用户以为全做成了。须降级为 warn 并写明数字。
+    const tools = [{ tool: 'listFiles', status: 'ok' }];
+    for (let i = 0; i < 3; i++) { tools.push({ tool: 'runCommand', status: 'ok' }); }
+    for (let i = 0; i < 3; i++) { tools.push({ tool: 'runCommand', status: 'failed' }); }
+    tools.push({ tool: 'readFile', status: 'blocked' });
+    const v = taskCheck.evaluate({
+      userText: '帮我确认工作目录并读取那个中文文件', answer: '改用 cmd type。',
+      trace: { rounds: 11, tools: tools, writeChecks: [] }
+    });
+    assert.strictEqual(v.verdict, 'partial');
+    assert.strictEqual(v.level, 'warn');
+    assert.ok(v.text.indexOf('成功 4 次') !== -1);
+    assert.ok(v.text.indexOf('失败 3 次') !== -1);
+    assert.ok(v.text.indexOf('被拦 1 次') !== -1);
+    // 全成功仍必须是绿标，不能被新分支误伤
+    const allOk = taskCheck.evaluate({
+      userText: '读取 src/a.js', answer: '内容如下。',
+      trace: { rounds: 1, tools: [{ tool: 'readFile', status: 'ok' }], writeChecks: [] }
+    });
+    assert.strictEqual(allOk.level, 'none', 'all-success read-only stays silent');
   });
 
   /* ---------- endpoint ---------- */

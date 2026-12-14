@@ -365,13 +365,17 @@ function hasBrokenToolTemplate(content) {
   // 此时连工具名都拿不到，必须交给重试。只在解析失败后才走到这里，普通
   // 讨论/代码里的 function 关键字（无 < 前缀）不会误判。
   if (/<\s*\/?\s*(?:\|\|\s*DSML\s*\|\|\s*)?function\s*[=>]/i.test(n)) { return true; }
-  /* 「长得像工具调用」却解析不出的 JSON（截断/键序坏掉）：整块可提取的形态
-   * 已被 repairShorthandTool 修回并执行，这里只兜提取不出或残缺的：
-   *   {"tool":"runCommand":{"shell":…   —— tool 值后直接跟冒号（漏 "args":）
-   *   {"runCommand":{"shell":…          —— 工具名直接当了键
-   * 命中则交给重试，不把 JSON 原文当回答漏给用户。 */
   if (/"tool"\s*:\s*"[^"]+"\s*:\s*\{/.test(s)) { return true; }
   if (new RegExp('\\{\\s*"(?:' + TOOL_NAMES.join('|') + ')"\\s*:\\s*\\{').test(s)) { return true; }
+  /* v1.24.4：独占一行的裸工具名标签（<runCommand> / < readFile > / </readFile>）。
+   * 小模型常把 DSML/Qwen 模板的开标签当正文吐出来，只有开标签、没有参数、
+   * 没有闭合——解析不出调用，前面的标签检测又不认「裸工具名」。这类碎片必须
+   * 交给格式重试，不能原文漏给用户。
+   *
+   * 只在「整行除空白外只有这一个标签」时才命中：正文里讨论
+   * "<runCommand> 这种写法"、HTML/代码里提到标签名都不会误伤（标签前后有
+   * 其它文字）。标签名必须是已知工具，普通 XML 标签同样放过。 */
+  if (s.split('\n').some(isBareToolTagLine)) { return true; }
   return false;
 }
 
@@ -499,4 +503,10 @@ function parseToolCall(content) {
   return parseToolCalls(content)[0] || null;
 }
 
-module.exports = { parseToolCall, parseToolCalls, extractJsonObjects, hasBrokenToolTemplate };
+/* v1.24.4：供 agent 侧剥离碎片时共用同一份工具名清单，避免两处硬编码漂移。 */
+function isBareToolTagLine(line) {
+  return TOOL_TAG_LINE_RE.test(String(line == null ? '' : line));
+}
+const TOOL_TAG_LINE_RE = new RegExp('^\\s*<\\s*/?\\s*(?:' + TOOL_NAMES.join('|') + ')\\s*/?\\s*>\\s*$', 'i');
+
+module.exports = { parseToolCall, parseToolCalls, extractJsonObjects, hasBrokenToolTemplate, isBareToolTagLine };

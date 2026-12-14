@@ -264,6 +264,14 @@ try {
     assert.strictEqual(hasBrokenToolTemplate('<｜｜DSML｜｜ invoke name="readFile"><｜｜DSML｜｜ parameter name="args" string="false">{"path":"a.txt"}</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke>'), false);
     assert.strictEqual(hasBrokenToolTemplate('任务已完成。'), false);
     assert.strictEqual(hasBrokenToolTemplate('HTML 里 <parameter> 不是标准标签。'), false);
+    /* v1.24.4：独占一行的裸工具名标签（截图里模型把 <runCommand> 当正文吐出）
+     * 必须识别为坏模板交给重试；正文里讨论这个写法时不能误伤。 */
+    assert.strictEqual(parseToolCall('先确认工作目录。\n<runCommand>'), null);
+    assert.strictEqual(hasBrokenToolTemplate('先确认工作目录。\n<runCommand>'), true);
+    assert.strictEqual(hasBrokenToolTemplate('< readFile >'), true);
+    assert.strictEqual(hasBrokenToolTemplate('</runCommand>'), true);
+    assert.strictEqual(hasBrokenToolTemplate('正文里提到 <runCommand> 这种写法是可以的'), false);
+    assert.strictEqual(hasBrokenToolTemplate('总结：runCommand 已执行 2 次。'), false);
     assert.strictEqual(parseToolCall('Just a normal answer.'), null);
     assert.strictEqual(parseToolCall('{not json}'), null);
     /* v1.21.2：网关把工具调用放在 tool_calls（正文空/null）或 content 数组里。 */
@@ -1329,6 +1337,38 @@ try {
     assert.strictEqual(r.verdict, 'unverified');
     assert.strictEqual(r.level, 'warn');
     assert.ok(r.text.indexOf('src/c.js') !== -1);
+  });
+
+  check('taskCheck: partial success with failures/blocked is warn, not green done', function () {
+    /* 截图场景：8 次调用成功 4 / 失败 3 / 被拦 1，旧逻辑打绿标「已完成」。 */
+    const tools = [{ tool: 'listFiles', status: 'ok' }];
+    for (let i = 0; i < 3; i++) { tools.push({ tool: 'runCommand', status: 'ok' }); }
+    for (let i = 0; i < 3; i++) { tools.push({ tool: 'runCommand', status: 'failed' }); }
+    tools.push({ tool: 'readFile', status: 'blocked' });
+    const r = taskCheck.evaluate({
+      userText: '帮我确认 cmd 的实际工作目录并读取那个中文文件',
+      answer: '改用 cmd 的 type。\n<runCommand>',
+      trace: { rounds: 11, tools: tools, writeChecks: [] }
+    });
+    assert.strictEqual(r.verdict, 'partial');
+    assert.strictEqual(r.level, 'warn');
+    assert.ok(r.text.indexOf('失败 3 次') !== -1);
+    assert.ok(r.text.indexOf('被拦 1 次') !== -1);
+  });
+
+  check('taskCheck: one success plus one blocked is still partial', function () {
+    const r = taskCheck.evaluate({
+      userText: '读取 src/a.js',
+      answer: '已读取。',
+      trace: {
+        rounds: 2,
+        tools: [{ tool: 'runCommand', status: 'ok' }, { tool: 'readFile', status: 'blocked' }],
+        writeChecks: []
+      }
+    });
+    assert.strictEqual(r.verdict, 'partial');
+    assert.strictEqual(r.level, 'warn');
+    assert.ok(r.text.indexOf('被拦 1 次') !== -1);
   });
 
   check('taskCheck: file copy done through runCommand counts as work', function () {
